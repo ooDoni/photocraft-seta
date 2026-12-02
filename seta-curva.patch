@@ -1078,22 +1078,25 @@ index dd16361..b3cebf7 100644
  pub mod stroke_trace;
 diff --git a/crates/ui-egui/src/tools/curve_arrow_tool.rs b/crates/ui-egui/src/tools/curve_arrow_tool.rs
 new file mode 100644
-index 0000000..3801bcb
+index 0000000..68f3c35
 --- /dev/null
 +++ b/crates/ui-egui/src/tools/curve_arrow_tool.rs
-@@ -0,0 +1,1265 @@
+@@ -0,0 +1,1293 @@
 +//! Curved Arrow tool ("Seta"): click points on the canvas and a filled arrow follows a smooth
 +//! curve through them, as a live `CurveArrow` shape layer (`shape.create {kind: "curveArrow"}`).
 +//!
 +//! - Click: the first click marks the start, the second makes the arrow, every next click adds a
 +//!   point at the head end. Enter, Escape or a double click ends the arrow.
-+//! - With the arrow's layer active: drag a point to move it, Alt+click (or Delete on the selected
-+//!   point) removes it, a click on the curve adds a point there. The selected point shows its two
++//! - With the arrow's layer active: a click on a point selects it, dragging it moves it (by how
++//!   far the pointer went, so it never jumps), Alt+click (or Delete on the selected point) removes
++//!   it, dragging the line adds a point there (a plain click on the line changes nothing). The
++//!   selected point has its own width and opacity, and shows its two
 +//!   curve handles, as the Pen tool's: dragging one bends the curve (the other turns with it;
 +//!   Alt moves only the one). A click elsewhere starts a new arrow, which takes the selected
 +//!   arrow's style (layer style, colour, head).
-+//! - The options bar sets the widths (start, end, the selected point), the head (shape, length,
-+//!   width, rounding of its tip and barbs), the start (flat, pointed, arrowhead) and its rounding,
++//! - The options bar sets the widths (start, end, the selected point), the tip (an arrowhead:
++//!   triangle, barbed, open V with its own arm thickness; or a square or round end) with the
++//!   head's size kept apart from the line's width, the start (square, round, pointed, arrowhead),
 +//!   and flips the direction, the line (solid, dashed, dotted) and the opacity at either end.
 +//!   With an arrow selected it edits that arrow.
 +
@@ -1609,6 +1612,9 @@ index 0000000..3801bcb
 +}
 +
 +/// The point of `arrow` within `reach` document units of `at`.
++/// How much further than the line a point answers a click (times the hit reach).
++const POINT_REACH: f64 = 1.6;
++
 +fn hit_point(arrow: &Arrow, at: [f64; 2], reach: f64) -> Option<usize> {
 +    arrow
 +        .points
@@ -1621,13 +1627,17 @@ index 0000000..3801bcb
 +}
 +
 +/// The curve segment under `at` (within `reach`), with the parameter of the nearest point on it.
++/// The place on the line under `at`: within `reach` of its middle, or anywhere on its body (a
++/// click on a thick arrow is on it, not a new arrow's start).
 +fn hit_curve(arrow: &Arrow, at: [f64; 2], reach: f64) -> Option<(usize, f64)> {
 +    let mut best: Option<(f64, usize, f64)> = None;
 +    for (i, s) in geo::guide_segments(&arrow.points, &arrow.handles).iter().enumerate() {
++        let (w0, w1) = (arrow.widths.get(i).copied().unwrap_or(0.0), arrow.widths.get(i + 1).copied().unwrap_or(0.0));
 +        for k in 0..=96 {
 +            let t = f64::from(k) / 96.0;
 +            let d = dist(bez_at(s, t), at);
-+            if d <= reach && best.is_none_or(|b| d < b.0) {
++            let half = (w0 + (w1 - w0) * t) / 2.0;
++            if d <= reach.max(half) && best.is_none_or(|b| d < b.0) {
 +                best = Some((d, i, t));
 +            }
 +        }
@@ -1646,6 +1656,9 @@ index 0000000..3801bcb
 +    index: usize,
 +    /// `Some(outgoing?)` for a curve handle, `None` for the point itself.
 +    handle: Option<bool>,
++    /// Grabbed on the line, not on a point: the point is added there (segment, place along it)
++    /// once the pointer drags, so a click near a point never adds one and bends the curve.
++    insert: Option<(usize, f64)>,
 +    key: String,
 +    /// Where the pointer grabbed it, and where it was then (document units).
 +    from: [f64; 2],
@@ -1739,17 +1752,18 @@ index 0000000..3801bcb
 +                    && let Some(k) = arrow.knots().get(i).copied()
 +                {
 +                    let origin = if out { k.o } else { k.i };
-+                    state.grab = Some(Grab { id: arrow.id, index: i, handle: Some(out), key: next_key("bend"), from: at, origin, slop: reach / 2.0, moved: false });
++                    state.grab = Some(Grab { id: arrow.id, index: i, handle: Some(out), insert: None, key: next_key("bend"), from: at, origin, slop: reach / 2.0, moved: false });
 +                    return ToolAction::Claimed;
 +                }
-+                if let Some(i) = hit_point(arrow, at, reach) {
++                // points win over the line around them, with some room for a click a bit off
++                if let Some(i) = hit_point(arrow, at, reach * POINT_REACH) {
 +                    if pointer.mods.alt {
 +                        remove_point(app, arrow, i);
 +                        return ToolAction::Done;
 +                    }
 +                    select(Some((arrow.id, i)));
 +                    let origin = arrow.points[i];
-+                    state.grab = Some(Grab { id: arrow.id, index: i, handle: None, key: next_key("move"), from: at, origin, slop: reach / 2.0, moved: false });
++                    state.grab = Some(Grab { id: arrow.id, index: i, handle: None, insert: None, key: next_key("move"), from: at, origin, slop: reach / 2.0, moved: false });
 +                    return ToolAction::Claimed;
 +                }
 +                if state.drawing == Some(arrow.id) {
@@ -1758,10 +1772,8 @@ index 0000000..3801bcb
 +                }
 +                if !pointer.mods.alt
 +                    && let Some((seg, t)) = hit_curve(arrow, at, reach)
-+                    && let Some((i, origin)) = insert_point(app, arrow, seg, t)
 +                {
-+                    select(Some((arrow.id, i)));
-+                    state.grab = Some(Grab { id: arrow.id, index: i, handle: None, key: next_key("move"), from: at, origin, slop: reach / 2.0, moved: false });
++                    state.grab = Some(Grab { id: arrow.id, index: seg + 1, handle: None, insert: Some((seg, t)), key: next_key("move"), from: at, origin: at, slop: reach / 2.0, moved: false });
 +                    return ToolAction::Claimed;
 +                }
 +            }
@@ -1793,11 +1805,24 @@ index 0000000..3801bcb
 +            return;
 +        }
 +        g.moved = true;
-+        let g = g.clone();
-+        let to = [g.origin[0] + at[0] - g.from[0], g.origin[1] + at[1] - g.from[1]];
 +        let alone = pointer.mods.alt;
++        let grab = &mut *g;
 +        self.scope.with_app(|app| {
-+            let Some(arrow) = active_arrow(app).filter(|a| a.id == g.id) else { return };
++            let Some(mut arrow) = active_arrow(app).filter(|a| a.id == grab.id) else { return };
++            // the line was grabbed: the new point goes in now, where it was grabbed
++            if let Some((seg, t)) = grab.insert.take() {
++                let Some((i, origin)) = insert_point(app, &arrow, seg, t) else {
++                    // no room for another point: this drag moves nothing
++                    grab.index = usize::MAX;
++                    return;
++                };
++                select(Some((grab.id, i)));
++                (grab.index, grab.origin) = (i, origin);
++                let Some(now) = active_arrow(app).filter(|a| a.id == grab.id) else { return };
++                arrow = now;
++            }
++            let g = grab.clone();
++            let to = [g.origin[0] + at[0] - g.from[0], g.origin[1] + at[1] - g.from[1]];
 +            match g.handle {
 +                Some(out) => move_handle(app, &arrow, g.index, out, to, alone, &g.key),
 +                None => {
@@ -1927,7 +1952,7 @@ index 0000000..3801bcb
 +        if on_handle.is_some() {
 +            return Cursor::System(CursorIcon::Move);
 +        }
-+        let over = self.scope.with_app(|app| active_arrow(app).and_then(|a| hit_point(&a, at, reach)));
++        let over = self.scope.with_app(|app| active_arrow(app).and_then(|a| hit_point(&a, at, reach * POINT_REACH)));
 +        match over {
 +            Some(_) if cx.mods.alt => Cursor::System(CursorIcon::NotAllowed),
 +            Some(_) => Cursor::System(CursorIcon::Move),
@@ -2338,6 +2363,9 @@ index 0000000..3801bcb
 +        assert_eq!(hit_point(&a, [99.0, 1.0], 5.0), Some(1));
 +        assert_eq!(hit_point(&a, [50.0, 1.0], 5.0), None);
 +        assert!(hit_curve(&a, [50.0, 2.0], 5.0).is_some_and(|(seg, t)| seg == 0 && (t - 0.5).abs() < 0.05));
++        // on the thick part's body, past the reach of its middle, still on the line; off it, not
++        assert!(hit_curve(&a, [90.0, 8.0], 5.0).is_some());
++        assert!(hit_curve(&a, [90.0, 14.0], 5.0).is_none());
 +        // the selected point's handles: none before the start, the outgoing one after it
 +        let h = a.knots()[0].o;
 +        assert_eq!(hit_handle(&a, 0, h, 4.0), Some(true));
