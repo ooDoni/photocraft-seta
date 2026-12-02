@@ -19,10 +19,10 @@ index 0000000..630e242
 +  <path d="m15 10.5 4 4 3.5-4.5" />
 +</svg>
 diff --git a/crates/doc/src/vector.rs b/crates/doc/src/vector.rs
-index f7aeaee..12ed84b 100644
+index f7aeaee..64ef45e 100644
 --- a/crates/doc/src/vector.rs
 +++ b/crates/doc/src/vector.rs
-@@ -338,6 +338,50 @@ pub enum LiveShape {
+@@ -338,6 +338,61 @@ pub enum LiveShape {
          length: f64,
          concavity: f64,
      },
@@ -65,6 +65,17 @@ index f7aeaee..12ed84b 100644
 +        /// blends with its neighbours). Empty = the fill as it is.
 +        #[serde(default)]
 +        colors: Vec<Option<Color>>,
++        /// Per point, an opacity (%) of its own, blended along the curve like the colours (the
++        /// start and the tip fall back to `fade_start` / `fade_end`). Empty = none.
++        #[serde(default)]
++        opacities: Vec<Option<f64>>,
++        /// Thickness of an open head's arms (px); 0 = the line's thickness there.
++        #[serde(default)]
++        head_stroke: f64,
++        /// Rounding (%) of the end when it has no head: 0 square, 100 round. `None` = the start's
++        /// `tail_round` (arrows saved before the two ends were set apart).
++        #[serde(default)]
++        end_round: Option<f64>,
 +    },
 +}
 +
@@ -89,10 +100,10 @@ index af1b91e..20504c0 100644
  
 diff --git a/crates/engine-core/src/cmd/vector_cmds/curve_arrow_tests.rs b/crates/engine-core/src/cmd/vector_cmds/curve_arrow_tests.rs
 new file mode 100644
-index 0000000..e9543f8
+index 0000000..99d66fe
 --- /dev/null
 +++ b/crates/engine-core/src/cmd/vector_cmds/curve_arrow_tests.rs
-@@ -0,0 +1,169 @@
+@@ -0,0 +1,189 @@
 +//! The Curved Arrow tool's live shape: created, edited, moved, scaled, undone.
 +
 +use serde_json::{Value, json};
@@ -262,11 +273,31 @@ index 0000000..e9543f8
 +    let Some(LiveShape::CurveArrow { colors, .. }) = live(&s, id) else { panic!() };
 +    assert!(colors.is_empty());
 +}
++
++#[test]
++fn a_middle_point_can_be_see_through() {
++    let mut s = session();
++    let id = s
++        .execute("shape.create", json!({"kind": "curveArrow", "points": [[60, 250], [200, 40], [340, 250]], "widths": [30, 30], "head": 3, "tailRound": 0}))
++        .unwrap()["layer"]
++        .as_u64()
++        .unwrap();
++    assert!(alpha_near(&s, id, [200, 42]) > 0.85);
++    s.execute("shape.edit", json!({"layer": id, "pointOpacity": 1, "opacity": 0})).unwrap();
++    assert!(alpha_near(&s, id, [200, 42]) < 0.15, "see-through at the middle point");
++    assert!(alpha_near(&s, id, [62, 245]) > 0.85 && alpha_near(&s, id, [338, 245]) > 0.85, "the ends stay opaque");
++    assert!(s.execute("shape.edit", json!({"layer": id, "pointOpacity": 7, "opacity": 0})).is_err());
++    // no opacity on any point: plain again
++    s.execute("shape.edit", json!({"layer": id, "pointOpacity": 1, "opacity": null})).unwrap();
++    let Some(LiveShape::CurveArrow { opacities, .. }) = live(&s, id) else { panic!() };
++    assert!(opacities.iter().all(Option::is_none));
++    assert!(alpha_near(&s, id, [200, 42]) > 0.85);
++}
 diff --git a/crates/engine-core/src/cmd/vector_cmds/params.rs b/crates/engine-core/src/cmd/vector_cmds/params.rs
-index 8252749..58f1cd3 100644
+index 8252749..1029d63 100644
 --- a/crates/engine-core/src/cmd/vector_cmds/params.rs
 +++ b/crates/engine-core/src/cmd/vector_cmds/params.rs
-@@ -414,6 +414,192 @@ pub(super) fn live_from_params(cmd: &str, kind: &str, p: &Value, prev: Option<&L
+@@ -414,6 +414,235 @@ pub(super) fn live_from_params(cmd: &str, kind: &str, p: &Value, prev: Option<&L
                  LiveShape::Line { from, to, weight }
              }
          }
@@ -306,7 +337,9 @@ index 8252749..58f1cd3 100644
 +/// solid), `dashRound` (%), `handles` (per point `null` = automatic or `[inX, inY, outX, outY]`,
 +/// offsets from the point), `fadeStart` and `fadeEnd` (opacity %, a gradient of the fill along the
 +/// arrow below 100), `colors` (per point `null` or a colour, painted along the curve; `pointColor`
-+/// with `color` sets one point's). Missing keys keep the previous arrow's values; handles follow their points
++/// with `color` sets one point's), `opacities` (per point `null` or 0..100; `pointOpacity` with
++/// `opacity` sets one point's), `headStroke` (an open head's arms, px; 0 = the line's), `endRound`
++/// (the end without a head, 0 square .. 100 round). Missing keys keep the previous arrow's values; handles follow their points
 +/// (padded with automatic ones when points are added at the end).
 +fn curve_arrow_from_params(cmd: &str, p: &Value, prev: Option<&LiveShape>) -> Result<LiveShape> {
 +    let prev = match prev {
@@ -316,6 +349,10 @@ index 8252749..58f1cd3 100644
 +    let (phandles, pfs, pfe, pcolors) = match prev {
 +        Some(LiveShape::CurveArrow { handles, fade_start, fade_end, colors, .. }) => (handles.clone(), *fade_start, *fade_end, colors.clone()),
 +        _ => (Vec::new(), 100.0, 100.0, Vec::new()),
++    };
++    let (popacities, phs, per) = match prev {
++        Some(LiveShape::CurveArrow { opacities, head_stroke, end_round, .. }) => (opacities.clone(), *head_stroke, *end_round),
++        _ => (Vec::new(), 0.0, None),
 +    };
 +    let (pp, pw, ph, phl, phw, ptr, pbr, pt_, ptl, pdash, pgap, pdr) = match prev {
 +        Some(LiveShape::CurveArrow { points, widths, head, head_length, head_width, tip_round, barb_round, tail, tail_round, dash, gap, dash_round, .. }) => (
@@ -440,7 +477,44 @@ index 8252749..58f1cd3 100644
 +    if colors.iter().all(Option::is_none) {
 +        colors.clear();
 +    }
++    let opacity_of = |v: &Value, what: &str| -> Result<Option<f64>> {
++        match v {
++            Value::Null => Ok(None),
++            v => v
++                .as_f64()
++                .filter(|o| o.is_finite() && (0.0..=100.0).contains(o))
++                .map(Some)
++                .ok_or_else(|| bad(cmd, &format!("`{what}` must be an opacity from 0 to 100 (or null)"))),
++        }
++    };
++    let mut opacities: Vec<Option<f64>> = match p.get("opacities") {
++        Some(Value::Array(a)) => a.iter().map(|v| opacity_of(v, "opacities")).collect::<Result<_>>()?,
++        Some(Value::Null) => Vec::new(),
++        Some(_) => return Err(bad(cmd, "`opacities` must be [null | 0..100, …]")),
++        None => popacities,
++    };
++    // one point's opacity: `pointOpacity` its index, `opacity` the value (null = none of its own)
++    if let Some(i) = p.get("pointOpacity") {
++        let i = i.as_u64().map(|i| i as usize).filter(|i| *i < points.len()).ok_or_else(|| bad(cmd, "`pointOpacity` must be the index of a point"))?;
++        let o = opacity_of(p.get("opacity").unwrap_or(&Value::Null), "opacity")?;
++        if opacities.len() <= i {
++            opacities.resize(i + 1, None);
++        }
++        opacities[i] = o;
++    }
++    opacities.truncate(points.len());
++    if opacities.iter().all(Option::is_none) {
++        opacities.clear();
++    }
++    let end_round = match p.get("endRound") {
++        Some(Value::Null) => None,
++        Some(_) => Some(num("endRound", 100.0, 0.0, 100.0)?),
++        None => per,
++    };
 +    Ok(LiveShape::CurveArrow {
++        opacities,
++        head_stroke: num("headStroke", phs, 0.0, 4096.0)?,
++        end_round,
 +        colors,
 +        handles,
 +        fade_start: num("fadeStart", pfs, 0.0, 100.0)?,
@@ -460,7 +534,7 @@ index 8252749..58f1cd3 100644
 +    })
 +}
 diff --git a/crates/engine-core/src/cmd/vector_cmds/shape.rs b/crates/engine-core/src/cmd/vector_cmds/shape.rs
-index d2e62f2..7124918 100644
+index d2e62f2..d73b833 100644
 --- a/crates/engine-core/src/cmd/vector_cmds/shape.rs
 +++ b/crates/engine-core/src/cmd/vector_cmds/shape.rs
 @@ -84,14 +84,32 @@ fn live_kind(l: &LiveShape) -> &'static str {
@@ -496,13 +570,13 @@ index d2e62f2..7124918 100644
  /// A staged stroke edit rendered with the same validation and cache refresh as `shape.edit`.
  /// The caller owns this snapshot; the session and its history remain untouched.
  pub fn preview_shape_stroke(doc: &Document, id: LayerId, params: &Value) -> Result<Document> {
-@@ -189,6 +207,54 @@ fn arrow_axis_scales(a: &Affine, from: [f64; 2], to: [f64; 2]) -> Option<(f64, f
+@@ -189,6 +207,57 @@ fn arrow_axis_scales(a: &Affine, from: [f64; 2], to: [f64; 2]) -> Option<(f64, f
      (dot.abs() <= 1e-10 * axial * perpendicular).then_some((axial, perpendicular))
  }
  
 +/// A curved arrow under `a`, or `None` when `a` is not a similarity (it would regenerate unskewed).
 +fn transform_curve_arrow(l: LiveShape, a: &Affine) -> Option<LiveShape> {
-+    let LiveShape::CurveArrow { points, widths, head, head_length, head_width, tip_round, barb_round, tail, tail_round, dash, gap, dash_round, handles, fade_start, fade_end, colors } = l else {
++    let LiveShape::CurveArrow { points, widths, head, head_length, head_width, tip_round, barb_round, tail, tail_round, dash, gap, dash_round, handles, fade_start, fade_end, colors, opacities, head_stroke, end_round } = l else {
 +        return None;
 +    };
 +    let [m0, m1, m2, m3, tx, ty] = a.m;
@@ -533,6 +607,9 @@ index d2e62f2..7124918 100644
 +        fade_start,
 +        fade_end,
 +        colors,
++        opacities,
++        head_stroke: head_stroke * k,
++        end_round,
 +        points,
 +        widths: widths.iter().map(|w| (w * k).clamp(0.1, 1.0e6)).collect(),
 +        head,
@@ -551,7 +628,7 @@ index d2e62f2..7124918 100644
  /// Applies an affine transform to a shape's path, keeping the live shape when the transform
  /// is a translation plus axis-aligned scale (otherwise the shape stops being parametric).
  pub fn transform_shape(sh: &mut ShapeLayer, a: &Affine) {
-@@ -215,6 +281,13 @@ pub fn transform_shape(sh: &mut ShapeLayer, a: &Affine) {
+@@ -215,6 +284,13 @@ pub fn transform_shape(sh: &mut ShapeLayer, a: &Affine) {
  
      sh.path = sh.path.transform(a);
      let [m0, m1, m2, m3, tx, ty] = a.m;
@@ -565,7 +642,7 @@ index d2e62f2..7124918 100644
      let axis_aligned = m1.abs() < 1e-12 && m2.abs() < 1e-12 && m0 > 0.0 && m3 > 0.0;
      // The path has already received the exact affine transform. Drop live arrow
      // parameters if later edits would regenerate a different, unskewed head.
-@@ -254,6 +327,8 @@ pub fn transform_shape(sh: &mut ShapeLayer, a: &Affine) {
+@@ -254,6 +330,8 @@ pub fn transform_shape(sh: &mut ShapeLayer, a: &Affine) {
                          concavity,
                      }
                  }
@@ -574,7 +651,7 @@ index d2e62f2..7124918 100644
                  LiveShape::Line { from, to, weight } => {
                      // Live-shape edits regenerate the line's filled bar from its parameters.
                      // Keep the weight in sync with a positive scale of the path, or an
-@@ -434,6 +509,7 @@ fn default_name(kind: &str) -> &'static str {
+@@ -434,6 +512,7 @@ fn default_name(kind: &str) -> &'static str {
          "triangle" => "Triangle",
          "star" => "Star",
          "line" => "Line",
@@ -582,7 +659,7 @@ index d2e62f2..7124918 100644
          _ => "Shape",
      }
  }
-@@ -625,6 +701,23 @@ pub(super) fn shape_edit(s: &mut Session, p: &Value) -> Result<Value> {
+@@ -625,6 +704,27 @@ pub(super) fn shape_edit(s: &mut Session, p: &Value) -> Result<Value> {
              "arrowWidth",
              "arrowLength",
              "arrowConcavity",
@@ -603,6 +680,10 @@ index d2e62f2..7124918 100644
 +            "fadeEnd",
 +            "colors",
 +            "pointColor",
++            "opacities",
++            "pointOpacity",
++            "headStroke",
++            "endRound",
          ];
          if geom_keys.iter().any(|k| p.get(*k).is_some()) {
              let kind = p.get("kind").and_then(Value::as_str).map(str::to_string).or_else(|| sh.live.as_ref().map(|l| live_kind(l).to_string()));
@@ -710,10 +791,10 @@ index 8d14910..eb96f61 100644
          density: f32,
 diff --git a/crates/format/tests/it/curve_arrow_live.rs b/crates/format/tests/it/curve_arrow_live.rs
 new file mode 100644
-index 0000000..90a3bab
+index 0000000..1763db7
 --- /dev/null
 +++ b/crates/format/tests/it/curve_arrow_live.rs
-@@ -0,0 +1,49 @@
+@@ -0,0 +1,52 @@
 +//! A curved arrow (the Curved Arrow tool) is saved in `curve_arrow_live`, beside `live`, so other
 +//! builds still open the file and show the saved path, and this build gets the editable arrow back.
 +
@@ -740,6 +821,9 @@ index 0000000..90a3bab
 +        fade_start: 20.0,
 +        fade_end: 100.0,
 +        colors: vec![None, None, Some(photocraft_doc::Color::rgb(1.0, 0.2, 0.0))],
++        opacities: vec![None, Some(40.0), None],
++        head_stroke: 6.0,
++        end_round: Some(0.0),
 +    }
 +}
 +
@@ -994,10 +1078,10 @@ index dd16361..b3cebf7 100644
  pub mod stroke_trace;
 diff --git a/crates/ui-egui/src/tools/curve_arrow_tool.rs b/crates/ui-egui/src/tools/curve_arrow_tool.rs
 new file mode 100644
-index 0000000..d671e49
+index 0000000..3801bcb
 --- /dev/null
 +++ b/crates/ui-egui/src/tools/curve_arrow_tool.rs
-@@ -0,0 +1,1109 @@
+@@ -0,0 +1,1265 @@
 +//! Curved Arrow tool ("Seta"): click points on the canvas and a filled arrow follows a smooth
 +//! curve through them, as a live `CurveArrow` shape layer (`shape.create {kind: "curveArrow"}`).
 +//!
@@ -1054,6 +1138,10 @@ index 0000000..d671e49
 +    pub barb_round: f32,
 +    pub tail: u8,
 +    pub tail_round: f32,
++    /// The end without a head: 0 square, 100 round.
++    pub end_round: f32,
++    /// Thickness of an open head's arms (px); 0 = the line's.
++    pub head_stroke: f32,
 +    /// Dash and gap in multiples of the width (dash 0 = solid), rounding of the dash ends (%).
 +    pub dash: f32,
 +    pub gap: f32,
@@ -1075,6 +1163,8 @@ index 0000000..d671e49
 +            barb_round: 0.0,
 +            tail: geo::TAIL_FLAT,
 +            tail_round: 100.0,
++            end_round: 100.0,
++            head_stroke: 0.0,
 +            dash: 0.0,
 +            gap: 1.0,
 +            dash_round: 0.0,
@@ -1152,11 +1242,15 @@ index 0000000..d671e49
 +    pub fade_start: f64,
 +    pub fade_end: f64,
 +    pub colors: Vec<Option<photocraft_doc::Color>>,
++    pub opacities: Vec<Option<f64>>,
++    pub head_stroke: f64,
++    /// The end without a head (0 square, 100 round), the start's rounding for older arrows.
++    pub end_round: f64,
 +}
 +
 +fn arrow_of(id: LayerId, live: &LiveShape) -> Option<Arrow> {
 +    match live {
-+        LiveShape::CurveArrow { points, widths, head, head_length, head_width, tip_round, barb_round, tail, tail_round, dash, gap, dash_round, handles, fade_start, fade_end, colors } => Some(Arrow {
++        LiveShape::CurveArrow { points, widths, head, head_length, head_width, tip_round, barb_round, tail, tail_round, dash, gap, dash_round, handles, fade_start, fade_end, colors, opacities, head_stroke, end_round } => Some(Arrow {
 +            id,
 +            points: points.clone(),
 +            widths: widths.clone(),
@@ -1174,6 +1268,9 @@ index 0000000..d671e49
 +            fade_start: *fade_start,
 +            fade_end: *fade_end,
 +            colors: colors.clone(),
++            opacities: opacities.clone(),
++            head_stroke: *head_stroke,
++            end_round: end_round.unwrap_or(*tail_round),
 +        }),
 +        _ => None,
 +    }
@@ -1195,6 +1292,23 @@ index 0000000..d671e49
 +    /// Its point colours, one entry per point, as the `colors` param.
 +    fn color_list(&self) -> Vec<Value> {
 +        (0..self.points.len()).map(|i| self.colors.get(i).copied().flatten().map_or(Value::Null, |c| json!(rgb_hex(&c)))).collect()
++    }
++
++    /// Its point opacities, one entry per point, as the `opacities` param.
++    fn opacity_list(&self) -> Vec<Value> {
++        (0..self.points.len()).map(|i| self.opacities.get(i).copied().flatten().map_or(Value::Null, |o| json!(o))).collect()
++    }
++
++    /// The opacity point `i` shows (%): its own, the start's or the tip's fade, or what the
++    /// neighbours blend to (shown as the fade between the ends).
++    fn opacity_at(&self, i: usize) -> f64 {
++        let last = self.points.len().saturating_sub(1);
++        match self.opacities.get(i).copied().flatten() {
++            Some(o) => o,
++            None if i == 0 => self.fade_start,
++            None if i == last => self.fade_end,
++            None => 100.0,
++        }
 +    }
 +
 +    /// Whether point `i` has handles of its own.
@@ -1297,6 +1411,7 @@ index 0000000..d671e49
 +            "barbRound": a.barb_round, "tail": a.tail, "tailRound": a.tail_round,
 +            "dash": a.dash, "gap": a.gap, "dashRound": a.dash_round,
 +            "fadeStart": a.fade_start, "fadeEnd": a.fade_end,
++            "headStroke": a.head_stroke, "endRound": a.end_round,
 +        }),
 +        None => {
 +            let o = options();
@@ -1305,6 +1420,7 @@ index 0000000..d671e49
 +                "barbRound": o.barb_round, "tail": o.tail, "tailRound": o.tail_round,
 +                "dash": o.dash, "gap": o.gap, "dashRound": o.dash_round,
 +                "fadeStart": o.fade_start, "fadeEnd": o.fade_end,
++                "headStroke": o.head_stroke, "endRound": o.end_round,
 +            })
 +        }
 +    }
@@ -1377,12 +1493,16 @@ index 0000000..d671e49
 +    let ws = arrow.widths.first().copied().unwrap_or(20.0);
 +    let we = arrow.widths.last().copied().unwrap_or(40.0);
 +    let widths = tapered(&points, &handles, ws, we);
-+    // the tip's colour stays at the tip
++    // the tip's colour and opacity stay at the tip
 +    let mut colors = arrow.color_list();
 +    let tip = colors.pop().unwrap_or(Value::Null);
 +    colors.push(Value::Null);
 +    colors.push(tip);
-+    edit(app, arrow.id, json!({"points": points, "widths": widths, "handles": handles, "colors": colors}), None);
++    let mut opacities = arrow.opacity_list();
++    let tip = opacities.pop().unwrap_or(Value::Null);
++    opacities.push(Value::Null);
++    opacities.push(tip);
++    edit(app, arrow.id, json!({"points": points, "widths": widths, "handles": handles, "colors": colors, "opacities": opacities}), None);
 +    select(Some((arrow.id, points.len() - 1)));
 +}
 +
@@ -1400,14 +1520,16 @@ index 0000000..d671e49
 +    handles.remove(index);
 +    let mut colors = arrow.color_list();
 +    colors.remove(index);
-+    edit(app, arrow.id, json!({"points": points, "widths": widths, "handles": handles, "colors": colors}), None);
++    let mut opacities = arrow.opacity_list();
++    opacities.remove(index);
++    edit(app, arrow.id, json!({"points": points, "widths": widths, "handles": handles, "colors": colors, "opacities": opacities}), None);
 +    select(None);
 +}
 +
 +/// Inserts a point on the curve between `seg` and `seg + 1` (at parameter `t` of that segment),
 +/// its width in between. Next to a point with handles of its own the segment is split exactly, so
 +/// the curve keeps its shape.
-+fn insert_point(app: &mut PhotocraftApp, arrow: &Arrow, seg: usize, t: f64) -> Option<usize> {
++fn insert_point(app: &mut PhotocraftApp, arrow: &Arrow, seg: usize, t: f64) -> Option<(usize, [f64; 2])> {
 +    if arrow.points.len() >= 64 || seg + 1 >= arrow.points.len() {
 +        return None;
 +    }
@@ -1440,8 +1562,10 @@ index 0000000..d671e49
 +    // a new point has no colour of its own: it blends with its neighbours
 +    let mut colors = arrow.color_list();
 +    colors.insert(seg + 1, Value::Null);
-+    edit(app, arrow.id, json!({"points": points, "widths": widths, "handles": handles, "colors": colors}), None);
-+    Some(seg + 1)
++    let mut opacities = arrow.opacity_list();
++    opacities.insert(seg + 1, Value::Null);
++    edit(app, arrow.id, json!({"points": points, "widths": widths, "handles": handles, "colors": colors, "opacities": opacities}), None);
++    Some((seg + 1, at))
 +}
 +
 +/// Moves one handle of point `i` to `at` (document units). The other handle turns to stay in line
@@ -1513,6 +1637,24 @@ index 0000000..d671e49
 +
 +// ------------------------------------------------------------------ the canvas tool
 +
++/// A point or curve handle being dragged. It moves by how far the pointer went from where it was
++/// grabbed (not to the pointer, so grabbing it off-centre does not make it jump), and only once
++/// the pointer went further than a click's wobble: a click just selects.
++#[derive(Clone, Debug)]
++struct Grab {
++    id: LayerId,
++    index: usize,
++    /// `Some(outgoing?)` for a curve handle, `None` for the point itself.
++    handle: Option<bool>,
++    key: String,
++    /// Where the pointer grabbed it, and where it was then (document units).
++    from: [f64; 2],
++    origin: [f64; 2],
++    /// How far the pointer must go before it moves (document units).
++    slop: f64,
++    moved: bool,
++}
++
 +/// The tool's state between passes, kept in `CanvasTools::curve_arrow`.
 +#[derive(Debug, Default)]
 +pub(crate) struct CurveArrowTool {
@@ -1520,10 +1662,8 @@ index 0000000..d671e49
 +    pending: Option<[f64; 2]>,
 +    /// The arrow being drawn: clicks add points to it.
 +    drawing: Option<LayerId>,
-+    /// The point a drag moves: layer, index, the history key of the drag.
-+    dragging: Option<(LayerId, usize, String)>,
-+    /// The handle a drag moves: layer, point, whether the outgoing one, the history key.
-+    bending: Option<(LayerId, usize, bool, String)>,
++    /// The point or handle a drag moves.
++    grab: Option<Grab>,
 +    /// The pointer over the canvas, in document units (the rubber band).
 +    hover: Option<[f64; 2]>,
 +}
@@ -1546,13 +1686,11 @@ index 0000000..d671e49
 +/// active layer changed.
 +pub(crate) fn drain(app: &mut PhotocraftApp, state: &mut CurveArrowTool, response: &ToolHostResponse) {
 +    if matches!(response.gesture, Some(GesturePhase::Commit | GesturePhase::Cancel)) {
-+        state.dragging = None;
-+        state.bending = None;
++        state.grab = None;
 +    }
 +    if app.ui.tool != Tool::CurveArrow {
 +        state.finish();
-+        state.dragging = None;
-+        state.bending = None;
++        state.grab = None;
 +        state.hover = None;
 +        return;
 +    }
@@ -1598,8 +1736,10 @@ index 0000000..d671e49
 +            if let Some(arrow) = &arrow {
 +                if let Some((_, i)) = selected().filter(|(id, _)| *id == arrow.id)
 +                    && let Some(out) = hit_handle(arrow, i, at, reach)
++                    && let Some(k) = arrow.knots().get(i).copied()
 +                {
-+                    state.bending = Some((arrow.id, i, out, next_key("bend")));
++                    let origin = if out { k.o } else { k.i };
++                    state.grab = Some(Grab { id: arrow.id, index: i, handle: Some(out), key: next_key("bend"), from: at, origin, slop: reach / 2.0, moved: false });
 +                    return ToolAction::Claimed;
 +                }
 +                if let Some(i) = hit_point(arrow, at, reach) {
@@ -1608,7 +1748,8 @@ index 0000000..d671e49
 +                        return ToolAction::Done;
 +                    }
 +                    select(Some((arrow.id, i)));
-+                    state.dragging = Some((arrow.id, i, next_key("move")));
++                    let origin = arrow.points[i];
++                    state.grab = Some(Grab { id: arrow.id, index: i, handle: None, key: next_key("move"), from: at, origin, slop: reach / 2.0, moved: false });
 +                    return ToolAction::Claimed;
 +                }
 +                if state.drawing == Some(arrow.id) {
@@ -1617,10 +1758,10 @@ index 0000000..d671e49
 +                }
 +                if !pointer.mods.alt
 +                    && let Some((seg, t)) = hit_curve(arrow, at, reach)
-+                    && let Some(i) = insert_point(app, arrow, seg, t)
++                    && let Some((i, origin)) = insert_point(app, arrow, seg, t)
 +                {
 +                    select(Some((arrow.id, i)));
-+                    state.dragging = Some((arrow.id, i, next_key("move")));
++                    state.grab = Some(Grab { id: arrow.id, index: i, handle: None, key: next_key("move"), from: at, origin, slop: reach / 2.0, moved: false });
 +                    return ToolAction::Claimed;
 +                }
 +            }
@@ -1645,36 +1786,36 @@ index 0000000..d671e49
 +    }
 +
 +    fn drag(&mut self, pointer: &ToolPointer, cx: &mut ToolContext<'_>) {
-+        if let Some((id, index, out, key)) = self.state.bending.clone() {
-+            let Some(at) = doc_at(cx, pointer.pos) else { return };
-+            self.state.hover = Some(at);
-+            let alone = pointer.mods.alt;
-+            self.scope.with_app(|app| {
-+                if let Some(arrow) = active_arrow(app).filter(|a| a.id == id) {
-+                    move_handle(app, &arrow, index, out, at, alone, &key);
-+                }
-+            });
++        let Some(at) = doc_at(cx, pointer.pos) else { return };
++        let Some(g) = self.state.grab.as_mut() else { return };
++        self.state.hover = Some(at);
++        if !g.moved && dist(at, g.from) < g.slop {
 +            return;
 +        }
-+        let Some((id, index, key)) = self.state.dragging.clone() else { return };
-+        let Some(at) = doc_at(cx, pointer.pos) else { return };
-+        self.state.hover = Some(at);
++        g.moved = true;
++        let g = g.clone();
++        let to = [g.origin[0] + at[0] - g.from[0], g.origin[1] + at[1] - g.from[1]];
++        let alone = pointer.mods.alt;
 +        self.scope.with_app(|app| {
-+            let Some(arrow) = active_arrow(app).filter(|a| a.id == id) else { return };
-+            let Some(old) = arrow.points.get(index) else { return };
-+            if dist(*old, at) < 0.25 {
-+                return;
++            let Some(arrow) = active_arrow(app).filter(|a| a.id == g.id) else { return };
++            match g.handle {
++                Some(out) => move_handle(app, &arrow, g.index, out, to, alone, &g.key),
++                None => {
++                    let Some(old) = arrow.points.get(g.index) else { return };
++                    if dist(*old, to) < 0.05 {
++                        return;
++                    }
++                    let mut points = arrow.points.clone();
++                    points[g.index] = to;
++                    edit(app, g.id, json!({"points": points}), Some(&g.key));
++                }
 +            }
-+            let mut points = arrow.points.clone();
-+            points[index] = at;
-+            edit(app, id, json!({"points": points}), Some(&key));
 +        });
 +    }
 +
 +    fn release(&mut self, pointer: &ToolPointer, cx: &mut ToolContext<'_>) {
 +        self.drag(pointer, cx);
-+        self.state.dragging = None;
-+        self.state.bending = None;
++        self.state.grab = None;
 +    }
 +
 +    fn hover(&mut self, pointer: &ToolPointer, cx: &mut ToolContext<'_>) {
@@ -1682,8 +1823,7 @@ index 0000000..d671e49
 +    }
 +
 +    fn cancel(&mut self, _reason: CancelReason, _cx: &mut ToolContext<'_>) {
-+        self.state.dragging = None;
-+        self.state.bending = None;
++        self.state.grab = None;
 +    }
 +
 +    fn claims(&self) -> ToolClaims {
@@ -1762,8 +1902,7 @@ index 0000000..d671e49
 +                handle(screen(*p), fill, 4.0);
 +            }
 +            if self.state.drawing == Some(arrow.id)
-+                && self.state.dragging.is_none()
-+                && self.state.bending.is_none()
++                && self.state.grab.is_none()
 +                && let (Some(end), Some(h)) = (arrow.points.last(), self.state.hover)
 +            {
 +                draw.dashed(&[screen(*end), screen(h)], draw.dashes(), DataWidth::points(1.0), light);
@@ -1802,7 +1941,7 @@ index 0000000..d671e49
 +    }
 +
 +    fn autoscrolls(&self) -> bool {
-+        self.state.dragging.is_some() || self.state.bending.is_some()
++        self.state.grab.is_some()
 +    }
 +
 +    fn command_form(&self) -> ToolPath {
@@ -1812,8 +1951,29 @@ index 0000000..d671e49
 +
 +// ------------------------------------------------------------------ the options bar
 +
-+const HEADS: [(u8, &str); 4] = [(geo::HEAD_TRIANGLE, "Triângulo"), (geo::HEAD_BARBED, "Farpa"), (geo::HEAD_OPEN, "Aberta (V)"), (geo::HEAD_NONE, "Nenhuma")];
-+const TAILS: [(u8, &str); 3] = [(geo::TAIL_FLAT, "Reto"), (geo::TAIL_POINTED, "Pontudo"), (geo::TAIL_ARROW, "Duas pontas")];
++/// How the tip ends: an arrowhead, or no head and a square or round end.
++const HEADS: [(u8, &str); 5] = [(0, "Triângulo"), (1, "Farpa"), (2, "Aberta (V)"), (3, "Quadrado"), (4, "Redondo")];
++/// How the start ends.
++const TAILS: [(u8, &str); 4] = [(0, "Quadrado"), (1, "Redondo"), (2, "Pontudo"), (3, "Seta")];
++
++/// The tip's choice for a head style and end rounding.
++fn head_choice(o: &ArrowOptions) -> u8 {
++    match o.head {
++        geo::HEAD_NONE if o.end_round < 50.0 => 3,
++        geo::HEAD_NONE => 4,
++        h => h,
++    }
++}
++
++/// The start's choice for a tail style and rounding.
++fn tail_choice(o: &ArrowOptions) -> u8 {
++    match o.tail {
++        geo::TAIL_POINTED => 2,
++        geo::TAIL_ARROW => 3,
++        _ if o.tail_round < 50.0 => 0,
++        _ => 1,
++    }
++}
 +const LINES: [(u8, &str); 3] = [(0, "Sólida"), (1, "Tracejada"), (2, "Pontilhada")];
 +const SECTIONS: [(u8, &str); 4] = [(0, "Ponta"), (1, "Início"), (2, "Linha"), (3, "Opacidade")];
 +
@@ -1865,6 +2025,8 @@ index 0000000..d671e49
 +        o.dash_round = a.dash_round as f32;
 +        o.fade_start = a.fade_start as f32;
 +        o.fade_end = a.fade_end as f32;
++        o.head_stroke = a.head_stroke as f32;
++        o.end_round = a.end_round as f32;
 +    }
 +    let before = o;
 +    let sel = selected().filter(|(id, _)| arrow.as_ref().is_some_and(|a| a.id == *id));
@@ -1911,6 +2073,21 @@ index 0000000..d671e49
 +            clear_color = Some(i);
 +        }
 +    }
++    // the selected point's opacity (the start's and the tip's are the ends' fade)
++    let mut point_opacity = None;
++    if let (Some(a), Some((_, i))) = (&arrow, sel) {
++        let mut v = a.opacity_at(i) as f32;
++        let shown = v;
++        let _ = option_cells::number(tl!("Opac.:"), &mut v, 0.0..=100.0)
++            .whole()
++            .unit("%")
++            .popup_slider()
++            .tooltip(tl!("Opacidade deste ponto (o degradê segue a curva)"))
++            .show(ui);
++        if (v - shown).abs() > f32::EPSILON {
++            point_opacity = Some((i, f64::from(v)));
++        }
++    }
 +    let auto_curve = match (&arrow, sel) {
 +        (Some(a), Some((_, i))) if a.custom(i) => Button::new(Label::from(tl!("Curva auto")))
 +            .tooltip(tl!("Volta a curva deste ponto para a automática"))
@@ -1931,15 +2108,25 @@ index 0000000..d671e49
 +    match shared(|s| s.section) {
 +        1 => {
 +            let tails: Vec<Entry<u8>> = TAILS.iter().map(|(v, l)| Entry::new(*v, Label::from(*l))).collect();
-+            if let Some(v) = Select::new(tl!("Formato:"), Bind::given(o.tail), &tails).show(ui).events.committed().copied() {
-+                o.tail = v;
++            if let Some(v) = Select::new(tl!("Formato:"), Bind::given(tail_choice(&o)), &tails).show(ui).events.committed().copied() {
++                match v {
++                    0 => (o.tail, o.tail_round) = (geo::TAIL_FLAT, 0.0),
++                    1 => (o.tail, o.tail_round) = (geo::TAIL_FLAT, 100.0),
++                    2 => (o.tail, o.tail_round) = (geo::TAIL_POINTED, 0.0),
++                    _ => o.tail = geo::TAIL_ARROW,
++                }
 +            }
-+            let _ = option_cells::number(tl!("Arred.:"), &mut o.tail_round, 0.0..=100.0)
-+                .whole()
-+                .unit("%")
-+                .popup_slider()
-+                .tooltip(tl!("Arredondar o início (0 = quadrado, 100 = redondo)"))
-+                .show(ui);
++            if o.tail == geo::TAIL_POINTED {
++                let _ = option_cells::number(tl!("Arred. bico:"), &mut o.tail_round, 0.0..=100.0)
++                    .whole()
++                    .unit("%")
++                    .popup_slider()
++                    .tooltip(tl!("Arredondar a ponta do início"))
++                    .show(ui);
++            }
++            if o.tail == geo::TAIL_ARROW {
++                option_cells::hint(ui, tl!("Usa o tamanho e o formato da ponta"));
++            }
 +        }
 +        2 => {
 +            let lines: Vec<Entry<u8>> = LINES.iter().map(|(v, l)| Entry::new(*v, Label::from(*l))).collect();
@@ -1985,13 +2172,46 @@ index 0000000..d671e49
 +        }
 +        _ => {
 +            let heads: Vec<Entry<u8>> = HEADS.iter().map(|(v, l)| Entry::new(*v, Label::from(*l))).collect();
-+            if let Some(v) = Select::new(tl!("Formato:"), Bind::given(o.head), &heads).show(ui).events.committed().copied() {
-+                o.head = v;
++            if let Some(v) = Select::new(tl!("Formato:"), Bind::given(head_choice(&o)), &heads).show(ui).events.committed().copied() {
++                match v {
++                    3 => (o.head, o.end_round) = (geo::HEAD_NONE, 0.0),
++                    4 => (o.head, o.end_round) = (geo::HEAD_NONE, 100.0),
++                    h => o.head = h,
++                }
 +            }
-+            let _ = option_cells::number(tl!("Compr.:"), &mut o.head_length, 1.0..=4000.0).unit("px").popup_slider().tooltip(tl!("Comprimento da ponta")).show(ui);
-+            let _ = option_cells::number(tl!("Larg.:"), &mut o.head_width, 1.0..=4000.0).unit("px").popup_slider().tooltip(tl!("Largura da ponta")).show(ui);
-+            let _ = option_cells::number(tl!("Bico:"), &mut o.tip_round, 0.0..=100.0).whole().unit("%").popup_slider().tooltip(tl!("Arredondar o bico da ponta")).show(ui);
-+            let _ = option_cells::number(tl!("Abas:"), &mut o.barb_round, 0.0..=100.0).whole().unit("%").popup_slider().tooltip(tl!("Arredondar as abas da ponta")).show(ui);
++            if o.head != geo::HEAD_NONE {
++                let _ = option_cells::number(tl!("Compr.:"), &mut o.head_length, 1.0..=4000.0)
++                    .unit("px")
++                    .popup_slider()
++                    .tooltip(tl!("Comprimento da cabeça (não muda com a grossura da linha)"))
++                    .show(ui);
++                let _ = option_cells::number(tl!("Larg.:"), &mut o.head_width, 1.0..=4000.0)
++                    .unit("px")
++                    .popup_slider()
++                    .tooltip(tl!("Largura da cabeça (não muda com a grossura da linha)"))
++                    .show(ui);
++                if o.head == geo::HEAD_OPEN {
++                    let _ = option_cells::number(tl!("Braços:"), &mut o.head_stroke, 0.0..=2000.0)
++                        .unit("px")
++                        .popup_slider()
++                        .tooltip(tl!("Grossura dos braços do V (0 = igual à linha)"))
++                        .show(ui);
++                }
++                let _ = option_cells::number(tl!("Arred. bico:"), &mut o.tip_round, 0.0..=100.0)
++                    .whole()
++                    .unit("%")
++                    .popup_slider()
++                    .tooltip(tl!("Arredondar o bico (0 = pontudo)"))
++                    .show(ui);
++                if o.head != geo::HEAD_OPEN {
++                    let _ = option_cells::number(tl!("Arred. abas:"), &mut o.barb_round, 0.0..=100.0)
++                        .whole()
++                        .unit("%")
++                        .popup_slider()
++                        .tooltip(tl!("Arredondar os cantos das abas (0 = retos)"))
++                        .show(ui);
++                }
++            }
 +        }
 +    }
 +
@@ -2027,6 +2247,19 @@ index 0000000..d671e49
 +    set("dashRound", o.dash_round, before.dash_round);
 +    set("fadeStart", o.fade_start, before.fade_start);
 +    set("fadeEnd", o.fade_end, before.fade_end);
++    set("headStroke", o.head_stroke, before.head_stroke);
++    set("endRound", o.end_round, before.end_round);
++    if let Some((i, v)) = point_opacity {
++        let last = a.points.len().saturating_sub(1);
++        if i == 0 {
++            patch.insert("fadeStart".into(), json!(v));
++        } else if i == last {
++            patch.insert("fadeEnd".into(), json!(v));
++        } else {
++            patch.insert("pointOpacity".into(), json!(i));
++            patch.insert("opacity".into(), json!(v));
++        }
++    }
 +    if o.head != before.head {
 +        patch.insert("head".into(), json!(o.head));
 +    }
@@ -2051,9 +2284,13 @@ index 0000000..d671e49
 +        // each point's handles swap sides
 +        let handles: Vec<Option<[f64; 4]>> = a.handle_list().iter().rev().map(|h| h.map(|h| [h[2], h[3], h[0], h[1]])).collect();
 +        patch.insert("handles".into(), json!(handles));
-+        // each point keeps its colour
++        // each point keeps its colour and opacity
 +        let colors: Vec<Value> = a.color_list().into_iter().rev().collect();
 +        patch.insert("colors".into(), json!(colors));
++        let opacities: Vec<Value> = a.opacity_list().into_iter().rev().collect();
++        patch.insert("opacities".into(), json!(opacities));
++        patch.insert("fadeStart".into(), json!(a.fade_end));
++        patch.insert("fadeEnd".into(), json!(a.fade_start));
 +        select(None);
 +    }
 +    if !patch.is_empty() {
@@ -2094,6 +2331,9 @@ index 0000000..d671e49
 +            fade_start: 100.0,
 +            fade_end: 100.0,
 +            colors: Vec::new(),
++            opacities: Vec::new(),
++            head_stroke: 0.0,
++            end_round: 100.0,
 +        };
 +        assert_eq!(hit_point(&a, [99.0, 1.0], 5.0), Some(1));
 +        assert_eq!(hit_point(&a, [50.0, 1.0], 5.0), None);
@@ -2156,10 +2396,10 @@ index 6c91ebe..e749184 100644
              arrows.start = *start;
 diff --git a/crates/vector/src/along.rs b/crates/vector/src/along.rs
 new file mode 100644
-index 0000000..29ed83d
+index 0000000..6cabd8d
 --- /dev/null
 +++ b/crates/vector/src/along.rs
-@@ -0,0 +1,234 @@
+@@ -0,0 +1,251 @@
 +//! Paint along a Curved Arrow: every pixel takes the colour and opacity at the nearest point of the
 +//! arrow's centre line, so the arrow's own gradient (a colour per point, an opacity at each end)
 +//! follows the curve however it bends.
@@ -2220,10 +2460,11 @@ index 0000000..29ed83d
 +    [v[0], v[1], v[2], c.alpha]
 +}
 +
-+/// Whether a Curved Arrow is painted along its curve: a point has a colour or an end fades.
++/// Whether a Curved Arrow is painted along its curve: a point has a colour or an opacity of its
++/// own, or an end fades.
 +pub fn paints_along(live: Option<&LiveShape>) -> bool {
-+    matches!(live, Some(LiveShape::CurveArrow { colors, fade_start, fade_end, .. })
-+        if colors.iter().any(Option::is_some) || *fade_start < 99.95 || *fade_end < 99.95)
++    matches!(live, Some(LiveShape::CurveArrow { colors, opacities, fade_start, fade_end, .. })
++        if colors.iter().any(Option::is_some) || opacities.iter().any(Option::is_some) || *fade_start < 99.95 || *fade_end < 99.95)
 +}
 +
 +/// The paint of a Curved Arrow painted along its curve, over `area` (the fill's pixel bounds):
@@ -2234,7 +2475,7 @@ index 0000000..29ed83d
 +    if !paints_along(shape.live.as_ref()) {
 +        return None;
 +    }
-+    let Some(LiveShape::CurveArrow { points, handles, colors, fade_start, fade_end, .. }) = &shape.live else { return None };
++    let Some(LiveShape::CurveArrow { points, handles, colors, opacities, fade_start, fade_end, .. }) = &shape.live else { return None };
 +    let Some(Fill::Solid(base)) = &shape.fill else { return None };
 +    let (samples, at) = centre_samples(points, handles)?;
 +    let n = points.len();
@@ -2247,9 +2488,25 @@ index 0000000..29ed83d
 +        }
 +    }
 +    stops.sort_by(|a, b| a.0.total_cmp(&b.0));
-+    let opacity = |v: f64| (v.clamp(0.0, 100.0) / 100.0) as f32;
-+    let fades = *fade_start < 99.95 || *fade_end < 99.95;
-+    let opacity = if fades { vec![(0.0, opacity(*fade_start)), (1.0, opacity(*fade_end))] } else { Vec::new() };
++    // opacity stops: a point's own, else the start's and the tip's fade; points between blend
++    let unit = |v: f64| (v.clamp(0.0, 100.0) / 100.0) as f32;
++    let mut opacity: Vec<(f32, f32)> = Vec::with_capacity(n);
++    for (k, f) in at.iter().enumerate() {
++        let own = opacities.get(k).copied().flatten();
++        let o = match own {
++            Some(o) => Some(o),
++            None if k == 0 => Some(*fade_start),
++            None if k + 1 == n => Some(*fade_end),
++            None => None,
++        };
++        if let Some(o) = o {
++            opacity.push((*f as f32, unit(o)));
++        }
++    }
++    opacity.sort_by(|a, b| a.0.total_cmp(&b.0));
++    if opacity.iter().all(|o| o.1 >= 0.9995) {
++        opacity.clear();
++    }
 +    let t = field(&samples, area)?;
 +    Some(Paint::Along(Box::new(AlongField { stops, opacity, ..t })))
 +}
@@ -2396,10 +2653,10 @@ index 0000000..29ed83d
 +}
 diff --git a/crates/vector/src/curve_arrow.rs b/crates/vector/src/curve_arrow.rs
 new file mode 100644
-index 0000000..ff9003a
+index 0000000..54d69e3
 --- /dev/null
 +++ b/crates/vector/src/curve_arrow.rs
-@@ -0,0 +1,1040 @@
+@@ -0,0 +1,1081 @@
 +//! Curved arrow (the Arrow tool's live shape): a filled arrow along a smooth curve that passes
 +//! through the clicked points, with a width per point, a head at the last point and a configurable
 +//! start. The outline is built as overlapping closed polygons whose union is the arrow (every
@@ -2429,9 +2686,13 @@ index 0000000..ff9003a
 +    /// Rounding of the head's barbs, 0..=100 %.
 +    pub barb_round: f64,
 +    pub tail: u8,
-+    /// Rounding of a flat start (and of the end when there is no head), 0..=100 %; for a pointed
-+    /// start, the rounding of its point.
++    /// Rounding of a flat start, 0..=100 % (0 square, 100 round); for a pointed start, the
++    /// rounding of its point.
 +    pub tail_round: f64,
++    /// Rounding of the end when there is no head, 0..=100 % (0 square, 100 round).
++    pub end_round: f64,
++    /// Thickness of an open head's arms (px); 0 = the line's thickness at the head.
++    pub head_stroke: f64,
 +    /// Dash length in multiples of the line's width there (0 = a solid line).
 +    pub dash: f64,
 +    /// Gap between dashes in multiples of the width.
@@ -2934,7 +3195,8 @@ index 0000000..ff9003a
 +        HEAD_OPEN => {
 +            let h = hyp(lr, hw);
 +            let sin_a = hw / h;
-+            let mut t = (2.0 * hw_j).min(0.3 * h).max(2.0);
++            let arms = if style.head_stroke > 0.0 { style.head_stroke } else { 2.0 * hw_j };
++            let mut t = arms.min(0.3 * h).max(1.0);
 +            if lr - t / sin_a < 0.1 * lr {
 +                t = 0.9 * lr * sin_a;
 +            }
@@ -3120,7 +3382,7 @@ index 0000000..ff9003a
 +        polys.push(head.poly.clone());
 +        s_end = s_len.min(head.body_s);
 +        h = Some(head);
-+    } else if !dashed && let Some((poly, s)) = make_cap(&cv, -1.0, tail_round * cv.width_at(s_len) / 2.0, step) {
++    } else if !dashed && let Some((poly, s)) = make_cap(&cv, -1.0, style.end_round.clamp(0.0, 100.0) / 100.0 * cv.width_at(s_len) / 2.0, step) {
 +        polys.push(poly);
 +        s_end = s;
 +    }
@@ -3325,6 +3587,8 @@ index 0000000..ff9003a
 +            barb_round: 0.0,
 +            tail: TAIL_FLAT,
 +            tail_round: 100.0,
++            end_round: 100.0,
++            head_stroke: 0.0,
 +            dash: 0.0,
 +            gap: 0.0,
 +            dash_round: 0.0,
@@ -3409,6 +3673,40 @@ index 0000000..ff9003a
 +    }
 +
 +    #[test]
++    fn the_head_keeps_its_size_whatever_the_line() {
++        let an = through_points(&[[0.0, 0.0], [300.0, 0.0]]);
++        for head in [HEAD_TRIANGLE, HEAD_BARBED, HEAD_OPEN] {
++            let st = ArrowStyle { head, head_stroke: 10.0, ..style() };
++            // the head's half width, and how far back its sides reach (beyond the line's width)
++            let size = |w: f64| {
++                let polys = arrow_polygons(&an, &[w, w], &st);
++                let pts: Vec<P> = polys.into_iter().flatten().collect();
++                let half = pts.iter().map(|p| p[1].abs()).fold(0.0, f64::max);
++                let back = pts.iter().filter(|p| p[1].abs() > 20.0).map(|p| p[0]).fold(f64::MAX, f64::min);
++                (half, back)
++            };
++            // a thin and a thick line under the same head: the head is the same either way
++            let (a, b) = (size(4.0), size(30.0));
++            assert!((a.0 - b.0).abs() < 0.5 && (a.1 - b.1).abs() < 0.5, "head {head}: {a:?} vs {b:?}");
++        }
++    }
++
++    #[test]
++    fn each_end_has_its_own_rounding() {
++        let pts = [[0.0, 0.0], [200.0, 0.0]];
++        let w = [20.0, 20.0];
++        let st = ArrowStyle { head: HEAD_NONE, ..style() };
++        let square_end = curve_arrow(&pts, &w, &ArrowStyle { end_round: 0.0, ..st });
++        let round_end = curve_arrow(&pts, &w, &ArrowStyle { end_round: 100.0, ..st });
++        assert_ne!(square_end, round_end);
++        // the start stays as it was
++        let a = arrow_polygons(&through_points(&pts), &w, &ArrowStyle { end_round: 0.0, ..st });
++        let b = arrow_polygons(&through_points(&pts), &w, &ArrowStyle { end_round: 100.0, ..st });
++        let start = |ps: &Vec<Vec<P>>| ps.iter().flatten().filter(|p| p[0] < 5.0).count();
++        assert_eq!(start(&a), start(&b));
++    }
++
++    #[test]
 +    fn a_thick_tight_bend_stays_filled() {
 +        // the inside of the bend is far tighter than the half width
 +        let pts = [[0.0, 100.0], [300.0, 40.0], [340.0, 110.0], [220.0, 320.0]];
@@ -3482,14 +3780,14 @@ index 069f6eb..c907647 100644
          let all_closed = shape.path.subpaths.iter().all(|s| s.closed);
          let mut align = None;
 diff --git a/crates/vector/src/shapes.rs b/crates/vector/src/shapes.rs
-index c6660ec..a695421 100644
+index c6660ec..870a395 100644
 --- a/crates/vector/src/shapes.rs
 +++ b/crates/vector/src/shapes.rs
-@@ -323,6 +323,21 @@ pub fn live_path(s: &LiveShape) -> Path {
+@@ -323,6 +323,23 @@ pub fn live_path(s: &LiveShape) -> Path {
          LiveShape::ArrowLine { from, to, weight, start, end, width, length, concavity } => {
              arrow_line((from[0], from[1]), (to[0], to[1]), *weight, *start, *end, *width, *length, *concavity)
          }
-+        LiveShape::CurveArrow { points, widths, head, head_length, head_width, tip_round, barb_round, tail, tail_round, dash, gap, dash_round, handles, .. } => {
++        LiveShape::CurveArrow { points, widths, head, head_length, head_width, tip_round, barb_round, tail, tail_round, dash, gap, dash_round, handles, head_stroke, end_round, .. } => {
 +            let style = crate::curve_arrow::ArrowStyle {
 +                head: *head,
 +                head_length: *head_length,
@@ -3501,6 +3799,8 @@ index c6660ec..a695421 100644
 +                dash: *dash,
 +                gap: *gap,
 +                dash_round: *dash_round,
++                end_round: end_round.unwrap_or(*tail_round),
++                head_stroke: *head_stroke,
 +            };
 +            crate::curve_arrow::curve_arrow_with(points, handles, widths, &style)
 +        }
