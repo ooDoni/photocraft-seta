@@ -1010,7 +1010,7 @@ index d3d4fcb25..f03592804 100644
      &[&[Tool::Hand, Tool::RotateView], &[Tool::Zoom]],
  ];
 diff --git a/crates/ui-egui/src/state/tool.rs b/crates/ui-egui/src/state/tool.rs
-index 3b02b7999..627ceaa72 100644
+index 3b02b7999..2f0a32411 100644
 --- a/crates/ui-egui/src/state/tool.rs
 +++ b/crates/ui-egui/src/state/tool.rs
 @@ -79,6 +79,9 @@ pub enum Tool {
@@ -1031,6 +1031,15 @@ index 3b02b7999..627ceaa72 100644
              Self::Slice => "slice",
              Self::SliceSelect => "sliceSelect",
              Self::Frame => "frame",
+@@ -178,7 +182,7 @@ impl Tool {
+             .copied()
+     }
+ 
+-    pub const ALL: [Tool; 71] = [
++    pub const ALL: [Tool; 72] = [
+         Tool::Move,
+         Tool::Artboard,
+         Tool::RectMarquee,
 @@ -247,6 +251,7 @@ impl Tool {
          Tool::Star,
          Tool::Line,
@@ -1069,7 +1078,7 @@ index 4a5ad275b..b1455e505 100644
  pub mod stroke_trace;
 diff --git a/crates/ui-egui/src/tools/curve_arrow_tool.rs b/crates/ui-egui/src/tools/curve_arrow_tool.rs
 new file mode 100644
-index 000000000..68f3c3569
+index 000000000..797552bfd
 --- /dev/null
 +++ b/crates/ui-egui/src/tools/curve_arrow_tool.rs
 @@ -0,0 +1,1293 @@
@@ -2048,15 +2057,15 @@ index 000000000..68f3c3569
 +    let sel = selected().filter(|(id, _)| arrow.as_ref().is_some_and(|a| a.id == *id));
 +
 +    // widths
-+    let _ = option_cells::number(tl!("Início:"), &mut o.start_width, 0.5..=2000.0).unit("px").popup_slider().tooltip(tl!("Espessura no início da seta")).show(ui);
-+    let _ = option_cells::number(tl!("Fim:"), &mut o.end_width, 0.5..=2000.0).unit("px").popup_slider().tooltip(tl!("Espessura perto da ponta")).show(ui);
++    let _ = option_cells::number(tl!("Início:"), Bind::bound(&mut o.start_width), 0.5..=2000.0).unit("px").popup_slider().tooltip(tl!("Espessura no início da seta")).show(ui);
++    let _ = option_cells::number(tl!("Fim:"), Bind::bound(&mut o.end_width), 0.5..=2000.0).unit("px").popup_slider().tooltip(tl!("Espessura perto da ponta")).show(ui);
 +    let mut point_width = None;
 +    if let (Some(a), Some((_, i))) = (&arrow, sel)
 +        && let Some(w) = a.widths.get(i)
 +    {
 +        let mut v = *w as f32;
 +        let shown = v;
-+        let _ = option_cells::number(Label::from(format!("Ponto {}:", i + 1)), &mut v, 0.5..=2000.0)
++        let _ = option_cells::number(Label::from(format!("Ponto {}:", i + 1)), Bind::bound(&mut v), 0.5..=2000.0)
 +            .unit("px")
 +            .popup_slider()
 +            .tooltip(tl!("Espessura do ponto selecionado"))
@@ -2094,7 +2103,7 @@ index 000000000..68f3c3569
 +    if let (Some(a), Some((_, i))) = (&arrow, sel) {
 +        let mut v = a.opacity_at(i) as f32;
 +        let shown = v;
-+        let _ = option_cells::number(tl!("Opac.:"), &mut v, 0.0..=100.0)
++        let _ = option_cells::number(tl!("Opac.:"), Bind::bound(&mut v), 0.0..=100.0)
 +            .whole()
 +            .unit("%")
 +            .popup_slider()
@@ -2133,7 +2142,7 @@ index 000000000..68f3c3569
 +                }
 +            }
 +            if o.tail == geo::TAIL_POINTED {
-+                let _ = option_cells::number(tl!("Arred. bico:"), &mut o.tail_round, 0.0..=100.0)
++                let _ = option_cells::number(tl!("Arred. bico:"), Bind::bound(&mut o.tail_round), 0.0..=100.0)
 +                    .whole()
 +                    .unit("%")
 +                    .popup_slider()
@@ -2154,17 +2163,17 @@ index 000000000..68f3c3569
 +                }
 +            }
 +            if o.dash > 0.0 {
-+                let _ = option_cells::number(tl!("Traço:"), &mut o.dash, 0.1..=50.0)
++                let _ = option_cells::number(tl!("Traço:"), Bind::bound(&mut o.dash), 0.1..=50.0)
 +                    .unit("×")
 +                    .popup_slider()
 +                    .tooltip(tl!("Comprimento de cada traço, em espessuras da linha"))
 +                    .show(ui);
-+                let _ = option_cells::number(tl!("Espaço:"), &mut o.gap, 0.0..=50.0)
++                let _ = option_cells::number(tl!("Espaço:"), Bind::bound(&mut o.gap), 0.0..=50.0)
 +                    .unit("×")
 +                    .popup_slider()
 +                    .tooltip(tl!("Espaço entre os traços, em espessuras da linha"))
 +                    .show(ui);
-+                let _ = option_cells::number(tl!("Arred.:"), &mut o.dash_round, 0.0..=100.0)
++                let _ = option_cells::number(tl!("Arred.:"), Bind::bound(&mut o.dash_round), 0.0..=100.0)
 +                    .whole()
 +                    .unit("%")
 +                    .popup_slider()
@@ -2173,13 +2182,13 @@ index 000000000..68f3c3569
 +            }
 +        }
 +        3 => {
-+            let _ = option_cells::number(tl!("Opac. início:"), &mut o.fade_start, 0.0..=100.0)
++            let _ = option_cells::number(tl!("Opac. início:"), Bind::bound(&mut o.fade_start), 0.0..=100.0)
 +                .whole()
 +                .unit("%")
 +                .popup_slider()
 +                .tooltip(tl!("Opacidade no começo da seta (degradê até a ponta)"))
 +                .show(ui);
-+            let _ = option_cells::number(tl!("Opac. ponta:"), &mut o.fade_end, 0.0..=100.0)
++            let _ = option_cells::number(tl!("Opac. ponta:"), Bind::bound(&mut o.fade_end), 0.0..=100.0)
 +                .whole()
 +                .unit("%")
 +                .popup_slider()
@@ -2196,31 +2205,31 @@ index 000000000..68f3c3569
 +                }
 +            }
 +            if o.head != geo::HEAD_NONE {
-+                let _ = option_cells::number(tl!("Compr.:"), &mut o.head_length, 1.0..=4000.0)
++                let _ = option_cells::number(tl!("Compr.:"), Bind::bound(&mut o.head_length), 1.0..=4000.0)
 +                    .unit("px")
 +                    .popup_slider()
 +                    .tooltip(tl!("Comprimento da cabeça (não muda com a grossura da linha)"))
 +                    .show(ui);
-+                let _ = option_cells::number(tl!("Larg.:"), &mut o.head_width, 1.0..=4000.0)
++                let _ = option_cells::number(tl!("Larg.:"), Bind::bound(&mut o.head_width), 1.0..=4000.0)
 +                    .unit("px")
 +                    .popup_slider()
 +                    .tooltip(tl!("Largura da cabeça (não muda com a grossura da linha)"))
 +                    .show(ui);
 +                if o.head == geo::HEAD_OPEN {
-+                    let _ = option_cells::number(tl!("Braços:"), &mut o.head_stroke, 0.0..=2000.0)
++                    let _ = option_cells::number(tl!("Braços:"), Bind::bound(&mut o.head_stroke), 0.0..=2000.0)
 +                        .unit("px")
 +                        .popup_slider()
 +                        .tooltip(tl!("Grossura dos braços do V (0 = igual à linha)"))
 +                        .show(ui);
 +                }
-+                let _ = option_cells::number(tl!("Arred. bico:"), &mut o.tip_round, 0.0..=100.0)
++                let _ = option_cells::number(tl!("Arred. bico:"), Bind::bound(&mut o.tip_round), 0.0..=100.0)
 +                    .whole()
 +                    .unit("%")
 +                    .popup_slider()
 +                    .tooltip(tl!("Arredondar o bico (0 = pontudo)"))
 +                    .show(ui);
 +                if o.head != geo::HEAD_OPEN {
-+                    let _ = option_cells::number(tl!("Arred. abas:"), &mut o.barb_round, 0.0..=100.0)
++                    let _ = option_cells::number(tl!("Arred. abas:"), Bind::bound(&mut o.barb_round), 0.0..=100.0)
 +                        .whole()
 +                        .unit("%")
 +                        .popup_slider()
