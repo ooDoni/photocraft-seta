@@ -68,6 +68,8 @@ jobs:
         with:
           workspaces: pc
           key: seta-v024rc2
+          # guarda o que ja compilou mesmo se a compilacao falhar, pra proxima nao recomecar do zero
+          cache-on-failure: true
 
       - name: Compilar
         shell: pwsh

@@ -534,7 +534,7 @@ index c063a3cc5..2ee4b126d 100644
 +    })
 +}
 diff --git a/crates/engine-core/src/cmd/vector_cmds/shape.rs b/crates/engine-core/src/cmd/vector_cmds/shape.rs
-index 47aeba1ac..fd1291de7 100644
+index 47aeba1ac..ca5d6b6d9 100644
 --- a/crates/engine-core/src/cmd/vector_cmds/shape.rs
 +++ b/crates/engine-core/src/cmd/vector_cmds/shape.rs
 @@ -107,14 +107,32 @@ fn live_kind(l: &LiveShape) -> &'static str {
@@ -570,11 +570,10 @@ index 47aeba1ac..fd1291de7 100644
  /// A staged stroke edit rendered with the same validation and cache refresh as `shape.edit`.
  /// The caller owns this snapshot; the session and its history remain untouched.
  pub fn preview_shape_stroke(doc: &Document, id: LayerId, params: &Value) -> Result<Document> {
-@@ -299,6 +317,56 @@ fn is_line_frame_scale(live: &LiveShape, m: &[f64; 6]) -> bool {
-         (Some(sa), Some(sp)) => (sa - 1.0).abs() > 1e-12 || (sp - 1.0).abs() > 1e-12,
-         _ => false,
+@@ -301,6 +319,57 @@ fn is_line_frame_scale(live: &LiveShape, m: &[f64; 6]) -> bool {
      }
-+
+ }
+ 
 +/// A curved arrow under `a`, or `None` when `a` is not a similarity (it would regenerate unskewed).
 +fn transform_curve_arrow(l: LiveShape, a: &Affine) -> Option<LiveShape> {
 +    let LiveShape::CurveArrow { points, widths, head, head_length, head_width, tip_round, barb_round, tail, tail_round, dash, gap, dash_round, handles, fade_start, fade_end, colors, opacities, head_stroke, end_round } = l else {
@@ -624,10 +623,12 @@ index 47aeba1ac..fd1291de7 100644
 +        gap,
 +        dash_round,
 +    })
- }
- 
++}
++
  /// Applies an affine transform to a shape's path, keeping the live shape when the transform
-@@ -327,6 +395,13 @@ pub fn transform_shape(sh: &mut ShapeLayer, a: &Affine) {
+ /// is a translation plus axis-aligned scale (otherwise the shape stops being parametric).
+ pub fn transform_shape(sh: &mut ShapeLayer, a: &Affine) {
+@@ -327,6 +396,13 @@ pub fn transform_shape(sh: &mut ShapeLayer, a: &Affine) {
  
      sh.path = sh.path.transform(a);
      let [m0, m1, m2, m3, tx, ty] = a.m;
@@ -641,7 +642,7 @@ index 47aeba1ac..fd1291de7 100644
      let axis_aligned = m1.abs() < 1e-12 && m2.abs() < 1e-12 && m0 > 0.0 && m3 > 0.0;
      // The path has already received the exact affine transform. Drop live arrow
      // parameters if later edits would regenerate a different, unskewed head.
-@@ -366,6 +441,8 @@ pub fn transform_shape(sh: &mut ShapeLayer, a: &Affine) {
+@@ -366,6 +442,8 @@ pub fn transform_shape(sh: &mut ShapeLayer, a: &Affine) {
                          concavity,
                      }
                  }
@@ -650,7 +651,7 @@ index 47aeba1ac..fd1291de7 100644
                  LiveShape::Line { from, to, weight } => {
                      // Live-shape edits regenerate the line's filled bar from its parameters.
                      // Keep the weight in sync with a positive scale of the path, or an
-@@ -553,6 +630,7 @@ fn default_name(kind: &str) -> &'static str {
+@@ -553,6 +631,7 @@ fn default_name(kind: &str) -> &'static str {
          "triangle" => "Triangle",
          "star" => "Star",
          "line" => "Line",
@@ -658,7 +659,7 @@ index 47aeba1ac..fd1291de7 100644
          _ => "Shape",
      }
  }
-@@ -761,6 +839,27 @@ pub(super) fn shape_edit(s: &mut Session, p: &Value) -> Result<Value> {
+@@ -761,6 +840,27 @@ pub(super) fn shape_edit(s: &mut Session, p: &Value) -> Result<Value> {
              "arrowWidth",
              "arrowLength",
              "arrowConcavity",
