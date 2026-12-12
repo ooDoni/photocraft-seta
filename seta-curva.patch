@@ -1,6 +1,6 @@
 diff --git a/assets/icons/curve-arrow.svg b/assets/icons/curve-arrow.svg
 new file mode 100644
-index 0000000..630e242
+index 000000000..630e2429a
 --- /dev/null
 +++ b/assets/icons/curve-arrow.svg
 @@ -0,0 +1,14 @@
@@ -19,10 +19,10 @@ index 0000000..630e242
 +  <path d="m15 10.5 4 4 3.5-4.5" />
 +</svg>
 diff --git a/crates/doc/src/vector.rs b/crates/doc/src/vector.rs
-index f7aeaee..64ef45e 100644
+index c16a4bfae..99aec112d 100644
 --- a/crates/doc/src/vector.rs
 +++ b/crates/doc/src/vector.rs
-@@ -338,6 +338,61 @@ pub enum LiveShape {
+@@ -351,6 +351,61 @@ pub enum LiveShape {
          length: f64,
          concavity: f64,
      },
@@ -85,10 +85,10 @@ index f7aeaee..64ef45e 100644
  
  /// A shape layer: a filled and/or stroked path.
 diff --git a/crates/engine-core/src/cmd/vector_cmds.rs b/crates/engine-core/src/cmd/vector_cmds.rs
-index af1b91e..20504c0 100644
+index e2072b19e..f67870e2c 100644
 --- a/crates/engine-core/src/cmd/vector_cmds.rs
 +++ b/crates/engine-core/src/cmd/vector_cmds.rs
-@@ -385,6 +385,9 @@ pub fn specs() -> Vec<CommandSpec> {
+@@ -404,6 +404,9 @@ pub fn specs() -> Vec<CommandSpec> {
  #[cfg(test)]
  mod tests;
  
@@ -100,7 +100,7 @@ index af1b91e..20504c0 100644
  
 diff --git a/crates/engine-core/src/cmd/vector_cmds/curve_arrow_tests.rs b/crates/engine-core/src/cmd/vector_cmds/curve_arrow_tests.rs
 new file mode 100644
-index 0000000..99d66fe
+index 000000000..99d66fe93
 --- /dev/null
 +++ b/crates/engine-core/src/cmd/vector_cmds/curve_arrow_tests.rs
 @@ -0,0 +1,189 @@
@@ -294,7 +294,7 @@ index 0000000..99d66fe
 +    assert!(alpha_near(&s, id, [200, 42]) > 0.85);
 +}
 diff --git a/crates/engine-core/src/cmd/vector_cmds/params.rs b/crates/engine-core/src/cmd/vector_cmds/params.rs
-index 8252749..1029d63 100644
+index c063a3cc5..2ee4b126d 100644
 --- a/crates/engine-core/src/cmd/vector_cmds/params.rs
 +++ b/crates/engine-core/src/cmd/vector_cmds/params.rs
 @@ -414,6 +414,235 @@ pub(super) fn live_from_params(cmd: &str, kind: &str, p: &Value, prev: Option<&L
@@ -534,10 +534,10 @@ index 8252749..1029d63 100644
 +    })
 +}
 diff --git a/crates/engine-core/src/cmd/vector_cmds/shape.rs b/crates/engine-core/src/cmd/vector_cmds/shape.rs
-index d2e62f2..d73b833 100644
+index 47aeba1ac..fd1291de7 100644
 --- a/crates/engine-core/src/cmd/vector_cmds/shape.rs
 +++ b/crates/engine-core/src/cmd/vector_cmds/shape.rs
-@@ -84,14 +84,32 @@ fn live_kind(l: &LiveShape) -> &'static str {
+@@ -107,14 +107,32 @@ fn live_kind(l: &LiveShape) -> &'static str {
          LiveShape::Polygon { .. } => "polygon",
          LiveShape::Triangle { .. } => "triangle",
          LiveShape::Line { .. } | LiveShape::ArrowLine { .. } => "line",
@@ -570,10 +570,11 @@ index d2e62f2..d73b833 100644
  /// A staged stroke edit rendered with the same validation and cache refresh as `shape.edit`.
  /// The caller owns this snapshot; the session and its history remain untouched.
  pub fn preview_shape_stroke(doc: &Document, id: LayerId, params: &Value) -> Result<Document> {
-@@ -189,6 +207,57 @@ fn arrow_axis_scales(a: &Affine, from: [f64; 2], to: [f64; 2]) -> Option<(f64, f
-     (dot.abs() <= 1e-10 * axial * perpendicular).then_some((axial, perpendicular))
- }
- 
+@@ -299,6 +317,56 @@ fn is_line_frame_scale(live: &LiveShape, m: &[f64; 6]) -> bool {
+         (Some(sa), Some(sp)) => (sa - 1.0).abs() > 1e-12 || (sp - 1.0).abs() > 1e-12,
+         _ => false,
+     }
++
 +/// A curved arrow under `a`, or `None` when `a` is not a similarity (it would regenerate unskewed).
 +fn transform_curve_arrow(l: LiveShape, a: &Affine) -> Option<LiveShape> {
 +    let LiveShape::CurveArrow { points, widths, head, head_length, head_width, tip_round, barb_round, tail, tail_round, dash, gap, dash_round, handles, fade_start, fade_end, colors, opacities, head_stroke, end_round } = l else {
@@ -623,12 +624,10 @@ index d2e62f2..d73b833 100644
 +        gap,
 +        dash_round,
 +    })
-+}
-+
+ }
+ 
  /// Applies an affine transform to a shape's path, keeping the live shape when the transform
- /// is a translation plus axis-aligned scale (otherwise the shape stops being parametric).
- pub fn transform_shape(sh: &mut ShapeLayer, a: &Affine) {
-@@ -215,6 +284,13 @@ pub fn transform_shape(sh: &mut ShapeLayer, a: &Affine) {
+@@ -327,6 +395,13 @@ pub fn transform_shape(sh: &mut ShapeLayer, a: &Affine) {
  
      sh.path = sh.path.transform(a);
      let [m0, m1, m2, m3, tx, ty] = a.m;
@@ -642,7 +641,7 @@ index d2e62f2..d73b833 100644
      let axis_aligned = m1.abs() < 1e-12 && m2.abs() < 1e-12 && m0 > 0.0 && m3 > 0.0;
      // The path has already received the exact affine transform. Drop live arrow
      // parameters if later edits would regenerate a different, unskewed head.
-@@ -254,6 +330,8 @@ pub fn transform_shape(sh: &mut ShapeLayer, a: &Affine) {
+@@ -366,6 +441,8 @@ pub fn transform_shape(sh: &mut ShapeLayer, a: &Affine) {
                          concavity,
                      }
                  }
@@ -651,7 +650,7 @@ index d2e62f2..d73b833 100644
                  LiveShape::Line { from, to, weight } => {
                      // Live-shape edits regenerate the line's filled bar from its parameters.
                      // Keep the weight in sync with a positive scale of the path, or an
-@@ -434,6 +512,7 @@ fn default_name(kind: &str) -> &'static str {
+@@ -553,6 +630,7 @@ fn default_name(kind: &str) -> &'static str {
          "triangle" => "Triangle",
          "star" => "Star",
          "line" => "Line",
@@ -659,7 +658,7 @@ index d2e62f2..d73b833 100644
          _ => "Shape",
      }
  }
-@@ -625,6 +704,27 @@ pub(super) fn shape_edit(s: &mut Session, p: &Value) -> Result<Value> {
+@@ -761,6 +839,27 @@ pub(super) fn shape_edit(s: &mut Session, p: &Value) -> Result<Value> {
              "arrowWidth",
              "arrowLength",
              "arrowConcavity",
@@ -688,10 +687,10 @@ index d2e62f2..d73b833 100644
          if geom_keys.iter().any(|k| p.get(*k).is_some()) {
              let kind = p.get("kind").and_then(Value::as_str).map(str::to_string).or_else(|| sh.live.as_ref().map(|l| live_kind(l).to_string()));
 diff --git a/crates/engine-core/src/prefs.rs b/crates/engine-core/src/prefs.rs
-index 8240249..b0b9632 100644
+index 0f9edbbcb..3e29670f9 100644
 --- a/crates/engine-core/src/prefs.rs
 +++ b/crates/engine-core/src/prefs.rs
-@@ -1402,6 +1402,7 @@ pub const DEFAULT_TOOLBAR: &[&[&str]] = &[
+@@ -1651,6 +1651,7 @@ pub const DEFAULT_TOOLBAR: &[&[&str]] = &[
      &["Type", "VerticalType", "VerticalTypeMask", "HorizontalTypeMask"],
      &["PathSelection", "DirectSelection"],
      &["Rectangle", "EllipseShape", "Triangle", "Polygon", "Star", "Line", "CustomShape"],
@@ -699,7 +698,7 @@ index 8240249..b0b9632 100644
      &["Hand", "RotateView"],
      &["Zoom"],
  ];
-@@ -1473,7 +1474,15 @@ impl ToolbarCustomization {
+@@ -1722,7 +1723,15 @@ impl ToolbarCustomization {
          }
          let mut seen: Vec<String> = Vec::new();
          let mut moved = Vec::new();
@@ -717,10 +716,10 @@ index 8240249..b0b9632 100644
          extras.append(&mut moved);
          for (id, _, _) in crate::shell_commands::TOOLS {
 diff --git a/crates/engine-core/src/shell_commands.rs b/crates/engine-core/src/shell_commands.rs
-index 718454f..032d06f 100644
+index 1ebc43df6..6b5c342f8 100644
 --- a/crates/engine-core/src/shell_commands.rs
 +++ b/crates/engine-core/src/shell_commands.rs
-@@ -161,6 +161,7 @@ pub const TOOLS: &[(&str, &str, Option<&str>)] = &[
+@@ -164,6 +164,7 @@ pub const TOOLS: &[(&str, &str, Option<&str>)] = &[
      ("tools.select.star", "Star Tool", Some("U")),
      ("tools.select.line", "Line Tool", Some("U")),
      ("tools.select.customShape", "Custom Shape Tool", Some("U")),
@@ -729,7 +728,7 @@ index 718454f..032d06f 100644
      ("tools.select.sliceSelect", "Slice Select Tool", Some("C")),
      ("tools.select.frame", "Frame Tool", Some("K")),
 diff --git a/crates/format/src/convert.rs b/crates/format/src/convert.rs
-index d106d89..4cc71ca 100644
+index 69cc8933d..ade81a104 100644
 --- a/crates/format/src/convert.rs
 +++ b/crates/format/src/convert.rs
 @@ -159,7 +159,9 @@ fn layer_m(l: &Layer, sink: &mut dyn Sink) -> LayerM {
@@ -754,7 +753,7 @@ index d106d89..4cc71ca 100644
              density: s.density,
              feather: s.feather,
          },
-@@ -513,15 +519,16 @@ impl Loader<'_> {
+@@ -530,15 +536,16 @@ impl Loader<'_> {
                      warp: warp.clone(),
                  })
              }
@@ -775,10 +774,10 @@ index d106d89..4cc71ca 100644
                          .cloned()
                          .or_else(|| live.clone()),
 diff --git a/crates/format/src/manifest.rs b/crates/format/src/manifest.rs
-index 8d14910..eb96f61 100644
+index 2e23538dc..8af200249 100644
 --- a/crates/format/src/manifest.rs
 +++ b/crates/format/src/manifest.rs
-@@ -311,6 +311,10 @@ pub enum ContentM {
+@@ -322,6 +322,10 @@ pub enum ContentM {
          /// read it there; they ignore this field and open the shape as its saved path.
          #[serde(default, skip_serializing_if = "Option::is_none")]
          triangle_live: Option<LiveShape>,
@@ -791,7 +790,7 @@ index 8d14910..eb96f61 100644
          density: f32,
 diff --git a/crates/format/tests/it/curve_arrow_live.rs b/crates/format/tests/it/curve_arrow_live.rs
 new file mode 100644
-index 0000000..1763db7
+index 000000000..1763db750
 --- /dev/null
 +++ b/crates/format/tests/it/curve_arrow_live.rs
 @@ -0,0 +1,52 @@
@@ -848,7 +847,7 @@ index 0000000..1763db7
 +    assert_eq!(saved["curve_arrow_live"]["kind"], "curveArrow");
 +}
 diff --git a/crates/format/tests/it/main.rs b/crates/format/tests/it/main.rs
-index 351eb45..1231a8c 100644
+index 351eb451d..1231a8c54 100644
 --- a/crates/format/tests/it/main.rs
 +++ b/crates/format/tests/it/main.rs
 @@ -13,4 +13,5 @@ mod layer_labels;
@@ -858,7 +857,7 @@ index 351eb45..1231a8c 100644
 +mod curve_arrow_live;
  mod triangle_live;
 diff --git a/crates/io/src/vector_map.rs b/crates/io/src/vector_map.rs
-index 73b9b71..de9a1d2 100644
+index 73b9b713d..de9a1d2de 100644
 --- a/crates/io/src/vector_map.rs
 +++ b/crates/io/src/vector_map.rs
 @@ -505,7 +505,7 @@ pub fn vogk_bytes(s: &LiveShape, dpi: f32) -> Option<Vec<u8>> {
@@ -871,10 +870,10 @@ index 73b9b71..de9a1d2 100644
      let o = o.with("keyOriginIndex", Value::Integer(0));
      let d = Descriptor::new("null").with("keyDescriptorList", Value::List(vec![Value::Descriptor(o)]));
 diff --git a/crates/ui-egui/src/canvas/tools/mod.rs b/crates/ui-egui/src/canvas/tools/mod.rs
-index 24d046b..51004d8 100644
+index 7307cff13..0f93a0500 100644
 --- a/crates/ui-egui/src/canvas/tools/mod.rs
 +++ b/crates/ui-egui/src/canvas/tools/mod.rs
-@@ -98,6 +98,8 @@ pub(crate) struct CanvasTools {
+@@ -104,6 +104,8 @@ pub(crate) struct CanvasTools {
      pub(crate) retouch: retouch::RetouchTools,
      /// The Perspective Crop tool.
      pub(crate) perspective: crate::perspective_crop_ui::PerspectiveCrop,
@@ -883,24 +882,24 @@ index 24d046b..51004d8 100644
      /// The Crop tool.
      pub(crate) crop: crate::crop_ui::CropHost,
      /// The document and canvas a running gesture began on: the canvas pass ends it with `tool_changed` once another
-@@ -134,6 +136,7 @@ impl Default for CanvasTools {
+@@ -142,6 +144,7 @@ impl Default for CanvasTools {
              slice: Default::default(),
              retouch: Default::default(),
              perspective: Default::default(),
 +            curve_arrow: Default::default(),
              crop: Default::default(),
              gesture_on: None,
-             #[cfg(test)]
-@@ -181,6 +184,8 @@ pub(crate) enum Family {
-     Slice,
-     /// Patch, Content-Aware Move, Red Eye and Object Selection.
+             inactive_eyedropper_from: None,
+@@ -192,6 +195,8 @@ pub(crate) enum Family {
      Retouch,
+     /// The Edit Toolbar pseudo-tool (#17833): it does nothing on the canvas.
+     Inert,
 +    /// The Curved Arrow tool.
 +    CurveArrow,
  }
  
  /// The family `tool` belongs to. Clone Stamp and Healing are painting tools whose Alt press is the retouch source pick;
-@@ -209,6 +214,7 @@ pub(crate) fn family(tool: Tool) -> Family {
+@@ -220,6 +225,7 @@ pub(crate) fn family(tool: Tool) -> Family {
          Tool::Frame => Family::Frame,
          Tool::Slice | Tool::SliceSelect => Family::Slice,
          Tool::Patch | Tool::ContentAwareMove | Tool::RedEye | Tool::ObjectSelection => Family::Retouch,
@@ -908,7 +907,7 @@ index 24d046b..51004d8 100644
          Tool::Pen
          | Tool::FreeformPen
          | Tool::CurvaturePen
-@@ -553,6 +559,7 @@ fn with_rig<R>(
+@@ -639,6 +645,7 @@ fn with_rig<R>(
          slice,
          retouch,
          perspective,
@@ -916,51 +915,51 @@ index 24d046b..51004d8 100644
          ..
      } = tools;
      let outline_open = selection.outline_open();
-@@ -623,6 +630,7 @@ fn with_rig<R>(
-                     None => dynamic(boxed.insert(Box::new(NoTool))),
+@@ -716,6 +723,7 @@ fn with_rig<R>(
                  },
                  Family::PerspectiveCrop => dynamic(boxed.insert(crate::perspective_crop_ui::tool(&scope, perspective, host))),
+                 Family::Inert => dynamic(boxed.insert(Box::new(NoTool))),
 +                Family::CurveArrow => dynamic(boxed.insert(crate::curve_arrow_tool::tool(&scope, curve_arrow, host))),
              }
          };
          if command_wanted
-@@ -770,6 +778,7 @@ pub(crate) fn after_run(app: &mut PhotocraftApp, tools: &mut CanvasTools, respon
+@@ -932,6 +940,7 @@ pub(crate) fn after_run(app: &mut PhotocraftApp, tools: &mut CanvasTools, host:
      crate::slice_ui::drain(app, &mut tools.slice, response);
      retouch::drain(app, &mut tools.retouch, response);
      crate::perspective_crop_ui::drain(app, &mut tools.perspective, response);
 +    crate::curve_arrow_tool::drain(app, &mut tools.curve_arrow, response);
+     // The other views follow the canvas `host` the pass ran on: the document's own canvas or a New Window for Document.
+     let source = host.window.map_or(Source::Main(host.idx), Source::Window);
      if let Some(pan) = response.pan {
-         let host = app.session.active_index().map(CanvasHost::main);
-         if let Some(host) = host {
 diff --git a/crates/ui-egui/src/icon_data.rs b/crates/ui-egui/src/icon_data.rs
-index a4e5efa..fb3a2a1 100644
+index 2d72955a4..fb7c45b3c 100644
 --- a/crates/ui-egui/src/icon_data.rs
 +++ b/crates/ui-egui/src/icon_data.rs
-@@ -10,6 +10,7 @@ pub static PHOTOCRAFT_ICONS: AppIcons = AppIcons::new("photocraft", Some(2.0), I
- pub static ICONS: &[(&str, &[u8])] = &[
+@@ -20,6 +20,7 @@ pub static ICONS: &[(&str, &[u8])] = &[
+     ("arrange-two-up-vertical", include_bytes!("../../../assets/icons/arrange-two-up-vertical.svg")),
      ("arrow-left-right", include_bytes!("../../../assets/icons/arrow-left-right.svg")),
      ("circle-dashed", include_bytes!("../../../assets/icons/circle-dashed.svg")),
 +    ("curve-arrow", include_bytes!("../../../assets/icons/curve-arrow.svg")),
      ("ellipsis", include_bytes!("../../../assets/icons/ellipsis.svg")),
+     ("fg-bg-colors", include_bytes!("../../../assets/icons/fg-bg-colors.svg")),
      ("file-plus", include_bytes!("../../../assets/icons/file-plus.svg")),
-     ("folder-plus", include_bytes!("../../../assets/icons/folder-plus.svg")),
 diff --git a/crates/ui-egui/src/lib.rs b/crates/ui-egui/src/lib.rs
-index 20d0f0d..ad952ec 100644
+index fdf98ca3e..5b37ede03 100644
 --- a/crates/ui-egui/src/lib.rs
 +++ b/crates/ui-egui/src/lib.rs
-@@ -287,6 +287,7 @@ use tools::shape_gradient_ui;
- use tools::shape_options;
+@@ -303,6 +303,7 @@ use tools::shape_options;
  use tools::shape_paint_ui;
  pub use tools::shape_stroke_ui;
+ pub use tools::shape_task_bar;
 +pub use tools::curve_arrow_tool;
  pub use tools::slice_ui;
  pub use tools::stroke_constraint;
  pub use tools::stroke_trace;
 diff --git a/crates/ui-egui/src/panels/options_bar.rs b/crates/ui-egui/src/panels/options_bar.rs
-index 961b231..5202590 100644
+index 2aa37dd9b..581ef3922 100644
 --- a/crates/ui-egui/src/panels/options_bar.rs
 +++ b/crates/ui-egui/src/panels/options_bar.rs
-@@ -176,6 +176,7 @@ fn body(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
+@@ -269,6 +269,7 @@ fn body(app: &mut PhotocraftApp, ui: &mut egui::Ui) {
          || crate::slice_ui::options_bar(ui, app, tool)
          || crate::frame_tool::options_bar(app, ui, tool)
          || crate::artboard_tool::options_bar(app, ui, tool)
@@ -969,10 +968,10 @@ index 961b231..5202590 100644
          return;
      }
 diff --git a/crates/ui-egui/src/panels/tool_commands.rs b/crates/ui-egui/src/panels/tool_commands.rs
-index 47e4a70..eec7522 100644
+index 493147a4c..ce6e608a1 100644
 --- a/crates/ui-egui/src/panels/tool_commands.rs
 +++ b/crates/ui-egui/src/panels/tool_commands.rs
-@@ -163,6 +163,8 @@ pub(crate) enum ToolCommand {
+@@ -165,6 +165,8 @@ pub(crate) enum ToolCommand {
      Line,
      #[command(label = "Custom Shape Tool", icon = "cloud", kind = "tool", group = "U", default = "U", alias = "tools.select.customShape")]
      CustomShape,
@@ -981,7 +980,7 @@ index 47e4a70..eec7522 100644
      #[command(label = "Slice Tool", icon = "slice_knife", kind = "tool", group = "C", default = "C", alias = "tools.select.slice")]
      Slice,
      #[command(label = "Slice Select Tool", icon = "slice_select", kind = "tool", group = "C", default = "C", alias = "tools.select.sliceSelect")]
-@@ -241,6 +243,7 @@ pub(crate) fn command_of(tool: Tool) -> ToolCommand {
+@@ -247,6 +249,7 @@ pub(crate) fn command_of(tool: Tool) -> ToolCommand {
          Tool::Star => ToolCommand::Star,
          Tool::Line => ToolCommand::Line,
          Tool::CustomShape => ToolCommand::CustomShape,
@@ -989,7 +988,7 @@ index 47e4a70..eec7522 100644
          Tool::Slice => ToolCommand::Slice,
          Tool::SliceSelect => ToolCommand::SliceSelect,
          Tool::Frame => ToolCommand::Frame,
-@@ -317,6 +320,7 @@ pub(crate) fn tool_of(command: ToolCommand) -> Tool {
+@@ -325,6 +328,7 @@ pub(crate) fn tool_of(command: ToolCommand) -> Tool {
          ToolCommand::Star => Tool::Star,
          ToolCommand::Line => Tool::Line,
          ToolCommand::CustomShape => Tool::CustomShape,
@@ -998,10 +997,10 @@ index 47e4a70..eec7522 100644
          ToolCommand::SliceSelect => Tool::SliceSelect,
          ToolCommand::Frame => Tool::Frame,
 diff --git a/crates/ui-egui/src/panels/toolbar.rs b/crates/ui-egui/src/panels/toolbar.rs
-index ec5db88..676f731 100644
+index d3d4fcb25..f03592804 100644
 --- a/crates/ui-egui/src/panels/toolbar.rs
 +++ b/crates/ui-egui/src/panels/toolbar.rs
-@@ -56,6 +56,7 @@ pub(crate) const TOOL_SECTIONS: &[&[&[Tool]]] = &[
+@@ -76,6 +76,7 @@ pub(crate) const TOOL_SECTIONS: &[&[&[Tool]]] = &[
          &[Tool::Type, Tool::VerticalType, Tool::VerticalTypeMask, Tool::HorizontalTypeMask],
          &[Tool::PathSelection, Tool::DirectSelection],
          &[Tool::Rectangle, Tool::EllipseShape, Tool::Triangle, Tool::Polygon, Tool::Star, Tool::Line, Tool::CustomShape],
@@ -1010,10 +1009,10 @@ index ec5db88..676f731 100644
      &[&[Tool::Hand, Tool::RotateView], &[Tool::Zoom]],
  ];
 diff --git a/crates/ui-egui/src/state/tool.rs b/crates/ui-egui/src/state/tool.rs
-index 63c8543..4565307 100644
+index 3b02b7999..627ceaa72 100644
 --- a/crates/ui-egui/src/state/tool.rs
 +++ b/crates/ui-egui/src/state/tool.rs
-@@ -77,6 +77,9 @@ pub enum Tool {
+@@ -79,6 +79,9 @@ pub enum Tool {
      Star,
      Line,
      CustomShape,
@@ -1023,7 +1022,7 @@ index 63c8543..4565307 100644
      Slice,
      SliceSelect,
      Frame,
-@@ -153,6 +156,7 @@ impl Tool {
+@@ -160,6 +163,7 @@ impl Tool {
              Self::Star => "star",
              Self::Line => "line",
              Self::CustomShape => "customShape",
@@ -1031,16 +1030,7 @@ index 63c8543..4565307 100644
              Self::Slice => "slice",
              Self::SliceSelect => "sliceSelect",
              Self::Frame => "frame",
-@@ -167,7 +171,7 @@ impl Tool {
-             .copied()
-     }
- 
--    pub const ALL: [Tool; 70] = [
-+    pub const ALL: [Tool; 71] = [
-         Tool::Move,
-         Tool::Artboard,
-         Tool::RectMarquee,
-@@ -235,6 +239,7 @@ impl Tool {
+@@ -247,6 +251,7 @@ impl Tool {
          Tool::Star,
          Tool::Line,
          Tool::CustomShape,
@@ -1048,37 +1038,37 @@ index 63c8543..4565307 100644
          Tool::Slice,
          Tool::SliceSelect,
          Tool::Frame,
-@@ -312,6 +317,7 @@ impl Tool {
-             Tool::Star => "Star Tool",
+@@ -326,6 +331,7 @@ impl Tool {
              Tool::Line => "Line Tool",
              Tool::CustomShape => "Custom Shape Tool",
+             Tool::EditToolbar => "Edit Toolbar",
 +            Tool::CurveArrow => "Curved Arrow Tool",
          }
      }
      pub fn is_type(self) -> bool {
-@@ -384,6 +390,7 @@ impl Tool {
-             Tool::AddAnchorPoint | Tool::DeleteAnchorPoint | Tool::ConvertPoint => ' ',
+@@ -399,6 +405,7 @@ impl Tool {
              Tool::PathSelection | Tool::DirectSelection => 'A',
              Tool::Rectangle | Tool::EllipseShape | Tool::Triangle | Tool::Polygon | Tool::Star | Tool::Line | Tool::CustomShape => 'U',
+             Tool::EditToolbar => ' ',
 +            Tool::CurveArrow => '\0',
          }
      }
      /// Glyph drawn in the toolbar (vector icons come later).
 diff --git a/crates/ui-egui/src/tools.rs b/crates/ui-egui/src/tools.rs
-index dd16361..b3cebf7 100644
+index 4a5ad275b..b1455e505 100644
 --- a/crates/ui-egui/src/tools.rs
 +++ b/crates/ui-egui/src/tools.rs
-@@ -37,6 +37,7 @@ pub(super) mod shape_gradient_ui;
- pub(super) mod shape_options;
+@@ -40,6 +40,7 @@ pub(super) mod shape_options;
  pub(super) mod shape_paint_ui;
  pub mod shape_stroke_ui;
+ pub mod shape_task_bar;
 +pub mod curve_arrow_tool;
  pub mod slice_ui;
  pub mod stroke_constraint;
  pub mod stroke_trace;
 diff --git a/crates/ui-egui/src/tools/curve_arrow_tool.rs b/crates/ui-egui/src/tools/curve_arrow_tool.rs
 new file mode 100644
-index 0000000..68f3c35
+index 000000000..68f3c3569
 --- /dev/null
 +++ b/crates/ui-egui/src/tools/curve_arrow_tool.rs
 @@ -0,0 +1,1293 @@
@@ -2376,10 +2366,10 @@ index 0000000..68f3c35
 +    }
 +}
 diff --git a/crates/ui-egui/src/tools/shape_controls.rs b/crates/ui-egui/src/tools/shape_controls.rs
-index 74b71bf..c1d8755 100644
+index 90ebe67b3..acf8968b0 100644
 --- a/crates/ui-egui/src/tools/shape_controls.rs
 +++ b/crates/ui-egui/src/tools/shape_controls.rs
-@@ -344,7 +344,7 @@ fn corner_target(layer: u64, live: &LiveShape) -> Option<CornerTarget> {
+@@ -357,7 +357,7 @@ fn corner_target(layer: u64, live: &LiveShape) -> Option<CornerTarget> {
                  .collect();
              Some(CornerTarget::new(layer, corners, false))
          }
@@ -2388,7 +2378,7 @@ index 74b71bf..c1d8755 100644
      }
  }
  
-@@ -383,7 +383,7 @@ fn rounded_path(live: &LiveShape, radii: &[f64]) -> Option<Path> {
+@@ -396,7 +396,7 @@ fn rounded_path(live: &LiveShape, radii: &[f64]) -> Option<Path> {
              Some(shapes::live_path(&LiveShape::Polygon { rect, sides, star_ratio, corner_radius }))
          }
          LiveShape::Triangle { rect, .. } => Some(shapes::live_path(&LiveShape::Triangle { rect, corner_radius: radii.first().copied().unwrap_or(0.0) })),
@@ -2398,11 +2388,11 @@ index 74b71bf..c1d8755 100644
  }
  
 diff --git a/crates/ui-egui/src/tools/tool_reset.rs b/crates/ui-egui/src/tools/tool_reset.rs
-index f9eaf7c..8f57a0d 100644
+index cce9580d6..40ee99c27 100644
 --- a/crates/ui-egui/src/tools/tool_reset.rs
 +++ b/crates/ui-egui/src/tools/tool_reset.rs
-@@ -313,6 +313,7 @@ pub fn option_keys(tool: Tool) -> &'static [&'static str] {
-         | Tool::PathSelection
+@@ -408,6 +408,7 @@ pub fn option_keys(tool: Tool) -> &'static [&'static str] {
+         | Tool::HistoryBrush
          | Tool::DirectSelection
          | Tool::SliceSelect
 +        | Tool::CurveArrow
@@ -2410,10 +2400,10 @@ index f9eaf7c..8f57a0d 100644
          | Tool::DeleteAnchorPoint
          | Tool::ConvertPoint
 diff --git a/crates/ui-egui/src/tools/vector_ui/options.rs b/crates/ui-egui/src/tools/vector_ui/options.rs
-index 6c91ebe..e749184 100644
+index 5ed9ec6d0..5ec26a123 100644
 --- a/crates/ui-egui/src/tools/vector_ui/options.rs
 +++ b/crates/ui-egui/src/tools/vector_ui/options.rs
-@@ -387,6 +387,8 @@ fn live_of(live: &photocraft_doc::vector::LiveShape) -> fw::LiveShape {
+@@ -409,6 +409,8 @@ fn live_of(live: &photocraft_doc::vector::LiveShape) -> fw::LiveShape {
          // One Corner radius field: a triangle has no sides or star ratio.
          Doc::Triangle { rect, corner_radius } => fw::LiveShape::triangle(rect[2], rect[3], *corner_radius),
          Doc::Line { weight, .. } => fw::LiveShape::line(*weight),
@@ -2424,7 +2414,7 @@ index 6c91ebe..e749184 100644
              arrows.start = *start;
 diff --git a/crates/vector/src/along.rs b/crates/vector/src/along.rs
 new file mode 100644
-index 0000000..6cabd8d
+index 000000000..6cabd8dd4
 --- /dev/null
 +++ b/crates/vector/src/along.rs
 @@ -0,0 +1,251 @@
@@ -2681,7 +2671,7 @@ index 0000000..6cabd8d
 +}
 diff --git a/crates/vector/src/curve_arrow.rs b/crates/vector/src/curve_arrow.rs
 new file mode 100644
-index 0000000..54d69e3
+index 000000000..54d69e37e
 --- /dev/null
 +++ b/crates/vector/src/curve_arrow.rs
 @@ -0,0 +1,1081 @@
@@ -3767,7 +3757,7 @@ index 0000000..54d69e3
 +    }
 +}
 diff --git a/crates/vector/src/lib.rs b/crates/vector/src/lib.rs
-index 069f6eb..c907647 100644
+index e12b28bc2..8a991190e 100644
 --- a/crates/vector/src/lib.rs
 +++ b/crates/vector/src/lib.rs
 @@ -21,6 +21,8 @@
@@ -3788,7 +3778,7 @@ index 069f6eb..c907647 100644
  }
  
  impl Paint {
-@@ -326,6 +330,7 @@ impl Paint {
+@@ -327,6 +331,7 @@ impl Paint {
                  let [r, g, b] = photocraft_color::convert::cmyk_to_rgb(*inks);
                  [r, g, b, *alpha]
              }
@@ -3796,7 +3786,7 @@ index 069f6eb..c907647 100644
              Paint::Gradient { stops, midpoints, opacity_stops, style, layout, reverse, dither: dith, frame } => {
                  let t = gradient_t(*style, layout.0, layout.1, *reverse, layout.2, *frame, x, y);
                  let mut c = sample_stops(stops, midpoints, opacity_stops, t);
-@@ -618,7 +623,9 @@ impl CompiledShape {
+@@ -620,7 +625,9 @@ impl CompiledShape {
          let fill = shape.fill.as_ref().map(|f| {
              let coverage = FillCoverage::new(shape, &area, coverage);
              bounds = coverage.bounds();
@@ -3808,7 +3798,7 @@ index 069f6eb..c907647 100644
          let all_closed = shape.path.subpaths.iter().all(|s| s.closed);
          let mut align = None;
 diff --git a/crates/vector/src/shapes.rs b/crates/vector/src/shapes.rs
-index c6660ec..870a395 100644
+index c6660eccb..870a3959a 100644
 --- a/crates/vector/src/shapes.rs
 +++ b/crates/vector/src/shapes.rs
 @@ -323,6 +323,23 @@ pub fn live_path(s: &LiveShape) -> Path {

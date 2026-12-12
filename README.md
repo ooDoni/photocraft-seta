@@ -14,7 +14,7 @@ Para as proximas atualizacoes e so rodar o mesmo `ATUALIZAR.bat` de novo.
 ## Como funciona
 
 - `seta-curva.patch`: a ferramenta Seta, aplicada sobre o PhotoCraft
-  `v0.24.0-rc.2` (`9e518a5c55e52028869cc6d91b0555d5e7ddafae`), a mesma versao oficial do ArtCraft.
+  `v0.24.6` (`3d66f4ef4448acd3ff969884df052d4b8cacf2f7`), a mesma versao oficial do ArtCraft.
 - `.github/workflows/compilar.yml`: a cada mudanca aqui, o GitHub compila o PhotoCraft com a Seta
   para Windows e publica o `.exe` em Releases (a aba Actions mostra o andamento).
 
