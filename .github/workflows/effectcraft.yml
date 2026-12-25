@@ -83,6 +83,9 @@ jobs:
           & $cli run --commands passos.jsonl --empty --json
           if ($LASTEXITCODE) { throw 'o teste do programa falhou' }
           if (-not (Test-Path teste\efeito.rbxmx)) { throw 'a exportacao nao gravou os arquivos' }
+          '{"command":"templates.create","params":{"id":"vfx-critico"}}', '{"command":"roblox.recolorir","params":{"elemento":"gelo"}}', '{"command":"roblox.exportarGolpe","params":{"path":"teste\\golpe"}}', '{"command":"roblox.impactFrames","params":{}}' | Set-Content passos2.jsonl -Encoding ascii
+          & $cli run --commands passos2.jsonl --empty --json
+          if ($LASTEXITCODE) { throw 'o teste da versao 2 falhou' }
 
       - name: Publicar
         shell: pwsh

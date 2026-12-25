@@ -2,11 +2,19 @@
 
 O [EffectCraft](https://github.com/storytold/effectcraft) com ferramentas para criar VFX de Roblox:
 
-- Painel **VFX Roblox**: desenhar, testar em 3D, conferir e exportar, com a folha do flipbook ao vivo.
+- Painel **VFX Roblox**: desenhar, testar em 3D, animar o boneco, conferir e exportar, com a folha do flipbook ao vivo.
 - **10 formas animadas**: corte, impacto, kanji, anel, fumaca, chama, raio, pincelada, linhas e selo.
-- **Emissor de Particulas (Roblox)**: os controles do ParticleEmitter, simulados em 3D e em studs.
-- **Exportar**: folha de flipbook em PNG 1024, `.rbxmx`, `.luau`, ou a pasta com o efeito completo.
-- 3 aulas dentro do app e 3 efeitos prontos para desmontar.
+- **Emissor de Particulas (Roblox)**: os controles do ParticleEmitter, simulados em 3D e em studs,
+  incluindo a beta Detail, Warp e AlphaErosion.
+- **Rigs R6 e R15** no palco, com as medidas do Roblox. **Importar Animacao** le `.rbxm`, `.rbxmx` e `.rbxl`
+  e usa os eventos da animacao para disparar os emissores.
+- **Exportar**: folha de flipbook em PNG 1024, `.rbxmx`, `.luau`, a pasta com o efeito completo
+  ou o **Module do golpe** (tempos, eventos, texturas e emissores).
+- **Agilizar**: Trocar Paleta (12 elementos), Sortear Variacao, Mudar a Vida, Importar Flipbook, Impact Frames no Golpe.
+- 4 aulas dentro do app e 11 efeitos prontos para desmontar.
+
+O resto funciona como o After Effects. Alem do Roblox, este branch completa o que faltava:
+efeitos Contour Paint e De-esser, Polar Coordinates no mesmo sentido do After, compressao de PNG e recentes no Quick Apply.
 
 Este branch e separado do `main`, que continua sendo o PhotoCraft (Seta).
 
