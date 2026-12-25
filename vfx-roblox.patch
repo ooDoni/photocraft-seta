@@ -5123,10 +5123,10 @@ index c1d0e132c..8cd0b77ab 100644
          ),
 diff --git a/crates/engine/src/cmd/roblox.rs b/crates/engine/src/cmd/roblox.rs
 new file mode 100644
-index 000000000..a983412f4
+index 000000000..2dc509243
 --- /dev/null
 +++ b/crates/engine/src/cmd/roblox.rs
-@@ -0,0 +1,1129 @@
+@@ -0,0 +1,1145 @@
 +//! Menu Roblox: criar texturas animadas, testar como partícula em 3D e gravar os arquivos que o
 +//! Roblox usa (folha de flipbook em PNG, emissor em `.luau` ou `.rbxmx`).
 +//!
@@ -5150,9 +5150,13 @@ index 000000000..a983412f4
 +#[cfg(not(target_arch = "wasm32"))]
 +mod arquivo;
 +mod atalhos;
++mod dividir;
 +mod golpe;
++mod vista;
 +
 +pub use atalhos::ELEMENTOS;
++pub use vista::pela_vista;
++pub use dividir::{Divisao, divisao, tempo_da_presa, texturas_da_cena};
 +pub use golpe::{BonecoCena, EventoCena, ResumoCena, emissor_selecionado, resumo_da_cena};
 +use golpe::{aspas, cena_vfx, e_cena};
 +
@@ -5291,6 +5295,17 @@ index 000000000..a983412f4
 +    let e = camada(&ex(s, "layer.newSolid", json!({"comp": c, "name": format!("Emissor · {nome}"), "color": "#000000"}))?)?;
 +    ex(s, "effect.apply", json!({"comp": c, "layers": [e], "effect": EMISSOR}))?;
 +    Ok(e)
++}
++
++/// A comp é uma cena de VFX (tem palco ou emissor do Roblox)?
++pub fn cena_vfx_aberta(s: &Session, c: ItemId) -> bool {
++    e_cena(s, c)
++}
++
++/// Uma camada que ocupa o quadro inteiro da cena: o palco, um emissor ou um ajuste. O lugar delas
++/// se muda nos controles, nunca arrastando a imagem.
++pub fn camada_de_cena(l: &Layer) -> bool {
++    l.switches.adjustment || emissor_de(l).is_some() || golpe::palco_de(l).is_some()
 +}
 +
 +/// A cena de partículas mais nova do projeto.
@@ -6164,6 +6179,7 @@ index 000000000..a983412f4
 +        cmd!("roblox.exportarEmissor", "Exportar Emissores...", ["Roblox"], None, "{comp?, path (.luau ou .rbxmx)}", has_comp, exportar_emissor),
 +    ];
 +    v.extend(atalhos::specs());
++    v.extend(dividir::specs());
 +    v.extend(golpe::specs());
 +    v
 +}
@@ -7395,6 +7411,289 @@ index 000000000..111e27cbd
 +        assert!(s.project.comp(ItemId(r["comp"].as_u64().unwrap())).is_none(), "um desfazer tira tudo");
 +    }
 +}
+diff --git a/crates/engine/src/cmd/roblox/dividir.rs b/crates/engine/src/cmd/roblox/dividir.rs
+new file mode 100644
+index 000000000..9d131d819
+--- /dev/null
++++ b/crates/engine/src/cmd/roblox/dividir.rs
+@@ -0,0 +1,277 @@
++//! 2D e 3D lado a lado: a cena fica presa na metade esquerda do visor e a textura aberta na
++//! direita, no mesmo instante do golpe. É a divisão de tela do After Effects (View ▸ Split with
++//! New Locked Viewer) montada num clique, com os dois relógios casados.
++
++use effectcraft_effects::Params;
++use effectcraft_keyframe::Value as Valor;
++use effectcraft_project::{Comp, ItemId, Layer, LayerId, LayerSource};
++use effectcraft_time::Tick;
++use serde_json::{Value, json};
++
++use super::golpe::{cena_vfx, e_cena};
++use super::{bad, comp_id, emissor_de};
++use crate::cmd::viewer_cmds::LockedViewer;
++use crate::cmd::{CommandSpec, has_comp};
++use crate::{EngineError, Result, Session, cmd};
++
++const C: &str = "roblox.dividir";
++
++/// Os ajustes do emissor da camada e a comp da textura dele.
++fn textura_do(c: &Comp, l: &Layer) -> Option<(Params, ItemId)> {
++    let pr = effectcraft_effects::flatten_params(emissor_de(l)?, &mut |q| q.value_at(Tick::ZERO));
++    let Valor::Layer(Some(id)) = pr.get("textura/camada")? else { return None };
++    match c.layer(LayerId(*id))?.source {
++        LayerSource::Comp { item } => Some((pr, item)),
++        _ => None,
++    }
++}
++
++/// As texturas que os emissores da cena usam, na ordem das camadas: (comp, nome curto).
++pub fn texturas_da_cena(s: &Session, cena: ItemId) -> Vec<(ItemId, String)> {
++    let Some(c) = s.project.comp(cena) else { return vec![] };
++    let mut v: Vec<(ItemId, String)> = vec![];
++    for (_, item) in c.layers.iter().filter_map(|l| textura_do(c, l)) {
++        if !v.iter().any(|(i, _)| *i == item)
++            && let Some(i) = s.project.item(item)
++        {
++            v.push((item, i.name.strip_prefix("Textura · ").unwrap_or(&i.name).to_string()));
++        }
++    }
++    v
++}
++
++fn usa(s: &Session, cena: ItemId, tex: ItemId) -> bool {
++    texturas_da_cena(s, cena).iter().any(|(t, _)| *t == tex)
++}
++
++/// A cena mais nova que usa esta textura.
++fn cena_da(s: &Session, tex: ItemId) -> Option<ItemId> {
++    s.project.comps().map(|(id, _)| *id).filter(|id| e_cena(s, *id) && usa(s, *id, tex)).max_by_key(|i| i.0)
++}
++
++/// O visor dividido entre uma cena de VFX e uma textura dela.
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub struct Divisao {
++    pub cena: ItemId,
++    /// A textura em 2D. `None` quando a outra metade mostra outra coisa.
++    pub textura: Option<ItemId>,
++    /// A cena é a metade presa (a esquerda) e a textura é a editável; senão, o contrário.
++    pub cena_presa: bool,
++}
++
++impl Divisao {
++    /// A comp da metade presa.
++    pub fn presa(&self) -> ItemId {
++        if self.cena_presa { self.cena } else { self.textura.unwrap_or(self.cena) }
++    }
++}
++
++/// O par da divisão aberta, se a metade presa é uma cena de VFX ou a textura da cena aberta.
++pub fn divisao(s: &Session) -> Option<Divisao> {
++    let presa = s.state.locked_viewer?.comp;
++    let aberta = s.active_comp_id();
++    if e_cena(s, presa) {
++        return Some(Divisao { cena: presa, textura: aberta.filter(|a| usa(s, presa, *a)), cena_presa: true });
++    }
++    let cena = aberta.filter(|a| e_cena(s, *a) && usa(s, *a, presa))?;
++    Some(Divisao { cena, textura: Some(presa), cena_presa: false })
++}
++
++/// Quando o emissor desta textura solta a partícula, e quantos segundos de cena cada segundo da
++/// textura dura (a folha se estica pela vida da partícula).
++fn encaixe(s: &Session, cena: ItemId, tex: ItemId) -> Option<(f64, f64)> {
++    let c = s.project.comp(cena)?;
++    let (pr, _) = c.layers.iter().filter_map(|l| textura_do(c, l)).find(|(_, t)| *t == tex)?;
++    let evento = pr.s("emissao/evento");
++    let solta = if evento.trim().is_empty() { 0.0 } else { cena_vfx(c).quando(evento).first().copied().unwrap_or(0.0) };
++    let vida = (pr.f("emissao/vidaMin") + pr.f("emissao/vidaMax")) / 2.0;
++    let dura = pr.f("textura/duracao");
++    // Só o OneShot estica a folha pela vida; em Loop ela roda na velocidade dela.
++    let ritmo = if pr.e("textura/modo") == 0 && dura > 1e-3 && vida > 1e-3 { vida / dura } else { 1.0 };
++    Some((solta + pr.f("emissao/atraso").max(0.0), ritmo))
++}
++
++/// O instante que a metade presa mostra: o do outro lado, levado para o relógio dela.
++pub fn tempo_da_presa(s: &Session, d: &Divisao) -> Option<Tick> {
++    let tex = d.textura?;
++    let (solta, ritmo) = encaixe(s, d.cena, tex)?;
++    let (alvo, t) = if d.cena_presa {
++        (d.cena, solta + s.time_of(tex).seconds().max(0.0) * ritmo)
++    } else {
++        (tex, (s.time_of(d.cena).seconds() - solta) / ritmo)
++    };
++    let c = s.project.comp(alvo)?;
++    let fim = (c.duration - c.frame_duration()).seconds();
++    Some(c.frame_rate.snap(Tick::from_seconds_f64(t.clamp(0.0, fim.max(0.0)))))
++}
++
++/// O quadro da textura que a cena mostra agora; antes de ela sair ou depois de sumir, o meio da vida
++/// (senão a metade 2D abriria vazia).
++fn acerta_textura(s: &mut Session, cena: ItemId, tex: ItemId) {
++    let Some((solta, ritmo)) = encaixe(s, cena, tex) else { return };
++    let Some((vida, fr)) = s.project.comp(tex).map(|c| (c.duration.seconds(), c.frame_rate)) else { return };
++    let t = (s.time_of(cena).seconds() - solta) / ritmo;
++    let t = if t > 0.0 && t < vida * 0.9 { t } else { vida * 0.4 };
++    s.state.times.insert(tex, fr.snap(Tick::from_seconds_f64(t)));
++}
++
++/// A textura mais presente da cena: a do maior emissor, sem contar sombras.
++fn principal(s: &Session, cena: ItemId) -> Option<ItemId> {
++    let c = s.project.comp(cena)?;
++    let tam = |p: &Params| p.f("tamanho/inicio").max(p.f("tamanho/meio")).max(p.f("tamanho/fim"));
++    let nota = |l: &Layer| textura_do(c, l).map(|(p, t)| (tam(&p) - if l.name.to_lowercase().contains("sombra") { 1e6 } else { 0.0 }, t));
++    let mut melhor: Option<(f64, ItemId)> = None;
++    for n in c.layers.iter().filter_map(nota) {
++        if melhor.is_none_or(|m| n.0 > m.0) {
++            melhor = Some(n);
++        }
++    }
++    melhor.map(|m| m.1)
++}
++
++/// Abre `comp` na metade editável; sem seleção, a camada do desenho já vem escolhida, para os
++/// controles aparecerem.
++fn abre(s: &mut Session, comp: ItemId, camada: Option<LayerId>) {
++    s.open_comp(comp);
++    let sel = camada.or_else(|| s.project.comp(comp).and_then(|c| c.layers.iter().next()).map(|l| l.id).filter(|_| s.state.selected_layers.is_empty()));
++    if let Some(l) = sel {
++        s.state.selected_layers = vec![l];
++    }
++}
++
++fn dividir(s: &mut Session, p: &Value) -> Result<Value> {
++    let quer = |k: &str| p.get(k).and_then(Value::as_bool);
++    let antes = divisao(s);
++    let r = if quer("trocar") == Some(true) {
++        trocar(s, antes)?
++    } else if quer("ligar").unwrap_or(antes.is_none()) {
++        ligar(s, p, antes)?
++    } else {
++        desligar(s, antes)
++    };
++    s.events.push(crate::Event::ProjectChanged { revision: s.revision });
++    Ok(r)
++}
++
++/// Volta para a cena inteira, no instante em que ela estava.
++fn desligar(s: &mut Session, antes: Option<Divisao>) -> Value {
++    if let Some(d) = antes {
++        if let Some(t) = tempo_da_presa(s, &d).filter(|_| d.cena_presa) {
++            s.state.times.insert(d.cena, t);
++        }
++        s.open_comp(d.cena);
++    }
++    s.state.locked_viewer = None;
++    json!({"dividido": false})
++}
++
++/// A metade presa vira a editável, e a outra fica presa. Na cena, o emissor da textura já vem
++/// selecionado.
++fn trocar(s: &mut Session, antes: Option<Divisao>) -> Result<Value> {
++    let d = antes.ok_or_else(|| bad(C, "a tela não está dividida"))?;
++    let tex = d.textura.or_else(|| texturas_da_cena(s, d.cena).first().map(|t| t.0)).ok_or_else(|| bad(C, "esta cena não usa textura"))?;
++    let vai = d.presa();
++    if let Some(t) = tempo_da_presa(s, &d) {
++        s.state.times.insert(vai, t);
++    }
++    let fica = if d.cena_presa { tex } else { d.cena };
++    s.state.locked_viewer = Some(LockedViewer { comp: fica, view: Default::default(), camera: None });
++    let emissor = s.project.comp(d.cena).filter(|_| d.cena_presa).and_then(|c| c.layers.iter().find(|l| textura_do(c, l).is_some_and(|(_, t)| t == tex)).map(|l| l.id));
++    abre(s, vai, emissor);
++    Ok(json!({"dividido": true, "cena": d.cena.0, "textura": tex.0, "cenaPresa": !d.cena_presa}))
++}
++
++fn ligar(s: &mut Session, p: &Value, antes: Option<Divisao>) -> Result<Value> {
++    let aberta = comp_id(s, p)?;
++    let pedida = p.get("textura").and_then(Value::as_u64).map(ItemId);
++    let (cena, tex) = if e_cena(s, aberta) {
++        // A textura do emissor selecionado, senão a primeira da pilha.
++        let c = s.project.comp(aberta).ok_or(EngineError::NoComp)?;
++        let sel = s.state.selected_layers.iter().filter_map(|l| c.layer(*l)).find_map(|l| textura_do(c, l)).map(|(_, t)| t);
++        let t = pedida.filter(|t| usa(s, aberta, *t)).or(sel).or_else(|| principal(s, aberta));
++        (aberta, t.ok_or_else(|| bad(C, "esta cena só usa formas prontas, sem textura para editar em 2D"))?)
++    } else {
++        let cena = match antes.map(|d| d.cena).filter(|c| usa(s, *c, aberta)).or_else(|| cena_da(s, aberta)) {
++            Some(c) => c,
++            None => {
++                s.execute("roblox.testarTextura", json!({"comp": aberta.0}))?;
++                cena_da(s, aberta).ok_or_else(|| bad(C, "abra a comp de uma textura ou de uma cena"))?
++            }
++        };
++        (cena, aberta)
++    };
++    // Trocando de textura com a tela dividida, a cena segue no instante que estava à mostra.
++    if let Some((d, t)) = antes.and_then(|d| Some((d, tempo_da_presa(s, &d)?))).filter(|(d, _)| d.cena_presa && d.cena == cena) {
++        s.state.times.insert(d.cena, t);
++    }
++    if s.active_comp_id() != Some(tex) {
++        acerta_textura(s, cena, tex);
++    }
++    s.state.locked_viewer = Some(LockedViewer { comp: cena, view: Default::default(), camera: None });
++    abre(s, tex, None);
++    Ok(json!({"dividido": true, "cena": cena.0, "textura": tex.0, "cenaPresa": true}))
++}
++
++pub(super) fn specs() -> Vec<CommandSpec> {
++    vec![cmd!(
++        "roblox.dividir",
++        "Ver 2D e 3D Lado a Lado",
++        ["Roblox"],
++        None,
++        "{ligar?: bool (padrão: alterna), textura?: comp da textura a abrir, trocar?: bool (troca os lados), comp?}",
++        has_comp,
++        dividir
++    )]
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn cena() -> (Session, ItemId) {
++        let mut s = Session::default();
++        s.execute("templates.create", json!({"id": "vfx-corte"})).unwrap();
++        let c = s.active_comp_id().unwrap();
++        (s, c)
++    }
++
++    /// O botão deixa a cena presa de um lado e a textura editável do outro, com os relógios casados.
++    #[test]
++    fn divide_a_cena_e_a_textura_no_mesmo_instante() {
++        let (mut s, c) = cena();
++        s.execute("roblox.dividir", json!({})).unwrap();
++        let d = divisao(&s).unwrap();
++        assert!(d.cena_presa && d.cena == c && d.presa() == c);
++        let tex = s.active_comp_id().unwrap();
++        assert_eq!(d.textura, Some(tex));
++        assert_eq!(s.state.selected_layers.len(), 1, "a camada do desenho já vem selecionada");
++        let (solta, ritmo) = encaixe(&s, c, tex).unwrap();
++        s.state.times.insert(tex, Tick::from_seconds_f64(0.1));
++        let t = tempo_da_presa(&s, &d).unwrap().seconds();
++        assert!((t - (solta + 0.1 * ritmo)).abs() < 0.02, "{t}");
++        // Trocar deixa a cena editável, no emissor desta textura, e a textura presa no mesmo quadro.
++        s.execute("roblox.dividir", json!({"trocar": true})).unwrap();
++        let d = divisao(&s).unwrap();
++        assert!(!d.cena_presa && d.presa() == tex && s.active_comp_id() == Some(c));
++        assert!((tempo_da_presa(&s, &d).unwrap().seconds() - 0.1).abs() < 0.035);
++        // Desligar volta para a cena.
++        s.execute("roblox.dividir", json!({"ligar": false})).unwrap();
++        assert!(divisao(&s).is_none() && s.state.locked_viewer.is_none() && s.active_comp_id() == Some(c));
++    }
++
++    /// Cada textura da cena abre pelo nome, e a divisão comum do After Effects não vira a nossa.
++    #[test]
++    fn escolhe_a_textura_e_respeita_a_divisao_comum() {
++        let (mut s, c) = cena();
++        let v = texturas_da_cena(&s, c);
++        assert!(v.len() >= 2, "{v:?}");
++        for (t, _) in &v {
++            s.execute("roblox.dividir", json!({"ligar": true, "comp": c.0, "textura": t.0})).unwrap();
++            assert_eq!(divisao(&s).unwrap().textura, Some(*t));
++        }
++        let mut s = Session::default();
++        s.execute("comp.new", json!({"name": "A", "width": 320, "height": 180, "duration": 1.0})).unwrap();
++        s.execute("view.splitLockedViewer", json!({})).unwrap();
++        assert!(s.state.locked_viewer.is_some() && divisao(&s).is_none());
++    }
++}
 diff --git a/crates/engine/src/cmd/roblox/golpe.luau b/crates/engine/src/cmd/roblox/golpe.luau
 new file mode 100644
 index 000000000..5830e6707
@@ -7786,7 +8085,7 @@ index 000000000..5830e6707
 +return Golpe
 diff --git a/crates/engine/src/cmd/roblox/golpe.rs b/crates/engine/src/cmd/roblox/golpe.rs
 new file mode 100644
-index 000000000..4780dd1af
+index 000000000..498e3ea82
 --- /dev/null
 +++ b/crates/engine/src/cmd/roblox/golpe.rs
 @@ -0,0 +1,1157 @@
@@ -7817,7 +8116,7 @@ index 000000000..4780dd1af
 +    c.layers.iter().find_map(|l| Some((l, palco_de(l)?)))
 +}
 +/// Comp com emissor ou com o palco: uma cena de partículas.
-+pub(super) fn e_cena(s: &Session, c: ItemId) -> bool {
++pub(crate) fn e_cena(s: &Session, c: ItemId) -> bool {
 +    s.project.comp(c).is_some_and(|c| c.layers.iter().any(|l| emissor_de(l).is_some() || palco_de(l).is_some()))
 +}
 +
@@ -8947,6 +9246,178 @@ index 000000000..4780dd1af
 +        assert!(s.execute("roblox.importarAnimacao", json!({"path": path.to_string_lossy()})).unwrap_err().to_string().contains("Save to File"));
 +    }
 +}
+diff --git a/crates/engine/src/cmd/roblox/vista.rs b/crates/engine/src/cmd/roblox/vista.rs
+new file mode 100644
+index 000000000..3a3d14cec
+--- /dev/null
++++ b/crates/engine/src/cmd/roblox/vista.rs
+@@ -0,0 +1,107 @@
++//! As vistas 3D do visor nas cenas de VFX. No After Effects os efeitos que leem a câmera da comp
++//! (Particular, CC Particle World) só enxergam a câmera ativa: girar uma vista livre não muda a
++//! imagem deles. Numa cena de VFX tudo é efeito, então a vista vira a câmera só na hora de desenhar
++//! o quadro do visor. O projeto não muda.
++
++use std::sync::Arc;
++
++use effectcraft_keyframe::Value as Valor;
++use effectcraft_project::{Comp, ItemId, Layer, Project};
++use effectcraft_render::RenderOpts;
++use effectcraft_render::three_d::{CameraState, camera};
++use effectcraft_time::Tick;
++
++use super::emissor_de;
++use super::golpe::palco_de;
++
++/// Quanto uma vista sem perspectiva (Front, Top…) recua: os efeitos só sabem ver em perspectiva, e
++/// de longe a diferença some.
++const RECUO: f64 = 60_000.0;
++
++/// O projeto com a câmera da cena no lugar da vista de `opts`, para desenhar este quadro. `None`
++/// quando não há o que trocar: a câmera ativa, outra comp, ou uma cena sem câmera.
++pub fn pela_vista(p: &Arc<Project>, cid: ItemId, t: Tick, opts: &RenderOpts) -> Option<Arc<Project>> {
++    let v = opts.view?;
++    let c = p.comp(cid)?;
++    if !tem_vfx(c) {
++        return None;
++    }
++    let cam = c.active_camera(t)?.id;
++    let (w, h) = (f64::from(c.width), f64::from(c.height));
++    let mut novo = p.clone();
++    let l = Arc::make_mut(&mut novo).comp_mut(cid)?.layer_mut(cam)?;
++    aponta(l, &v, w, h);
++    Some(novo)
++}
++
++fn tem_vfx(c: &Comp) -> bool {
++    c.layers.iter().any(|l| emissor_de(l).is_some() || palco_de(l).is_some())
++}
++
++fn aponta(l: &mut Layer, v: &CameraState, w: f64, h: f64) {
++    let frente = v.forward();
++    let (olho, zoom) = if v.ortho {
++        let longe = v.depth(effectcraft_geom::vec3(w / 2.0, h / 2.0, 0.0));
++        (v.eye - frente * RECUO, v.zoom * (RECUO + longe))
++    } else {
++        (v.eye, v.zoom)
++    };
++    l.parent = None;
++    let dois = camera::is_two_node(l);
++    let mut poe = |caminho: &str, valor: Valor| {
++        if let Some(pr) = l.props.prop_mut(caminho) {
++            pr.keys.clear();
++            pr.expr = None;
++            pr.value = valor;
++        }
++    };
++    poe("transform/position", Valor::Vec3(camera::arr(olho)));
++    poe("transform/poi", Valor::Vec3(camera::arr(olho + frente * 1000.0)));
++    poe("transform/orientation", Valor::Vec3(if dois { [0.0; 3] } else { camera::orientation_for(frente) }));
++    for r in ["transform/rotationX", "transform/rotationY", "transform/rotation"] {
++        poe(r, Valor::Scalar(0.0));
++    }
++    poe("cameraOptions/zoom", Valor::Scalar(zoom));
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::Session;
++    use effectcraft_geom::vec3;
++    use effectcraft_render::three_d::{View3D, active_camera};
++    use serde_json::json;
++
++    /// Na vista livre a câmera da cena passa a ser a da vista; na câmera do efeito e fora das cenas de
++    /// VFX nada muda.
++    #[test]
++    fn a_vista_vira_a_camera_so_nas_cenas_de_vfx() {
++        let mut s = Session::default();
++        s.execute("templates.create", json!({"id": "vfx-corte"})).unwrap();
++        let c = s.active_comp_id().unwrap();
++        assert!(pela_vista(&s.project, c, Tick::ZERO, &RenderOpts::default()).is_none());
++        for v in ["view.3d.custom1", "view.3d.top", "view.3d.front"] {
++            s.execute(v, json!({})).unwrap();
++            let cam = s.view_override(c).unwrap();
++            let opts = RenderOpts { view: Some(cam), ..Default::default() };
++            let p = pela_vista(&s.project, c, Tick::ZERO, &opts).unwrap();
++            let comp = p.comp(c).unwrap();
++            let nova = active_camera(&effectcraft_render::EvalCtx::new(&p, c, comp, Tick::ZERO));
++            let (w, h) = (f64::from(comp.width), f64::from(comp.height));
++            for q in [vec3(w / 2.0, h / 2.0, 0.0), vec3(w * 0.3, h * 0.4, 50.0)] {
++                let na_tela = |m: effectcraft_geom::Mat4| {
++                    let a = m.0;
++                    let l = |i: usize| a[i][0] * q.x + a[i][1] * q.y + a[i][2] * q.z + a[i][3];
++                    [l(0) / l(3), l(1) / l(3)]
++                };
++                let (a, b) = (na_tela(cam.projection(w, h)), na_tela(nova.projection(w, h)));
++                assert!((a[0] - b[0]).abs() < 1.5 && (a[1] - b[1]).abs() < 1.5, "{v}: {a:?} {b:?}");
++            }
++        }
++        assert_eq!(s.state.views3d[&c].current, View3D::Front);
++        let mut s = Session::default();
++        s.execute("comp.new", json!({"name": "A", "width": 320, "height": 180, "duration": 1.0})).unwrap();
++        let opts = RenderOpts { view: Some(effectcraft_render::three_d::camera::default_camera(320.0, 180.0)), ..Default::default() };
++        assert!(pela_vista(&s.project, s.active_comp_id().unwrap(), Tick::ZERO, &opts).is_none());
++    }
++}
+diff --git a/crates/engine/src/cmd/three_d.rs b/crates/engine/src/cmd/three_d.rs
+index afd1c29db..3b05936f1 100644
+--- a/crates/engine/src/cmd/three_d.rs
++++ b/crates/engine/src/cmd/three_d.rs
+@@ -492,6 +492,46 @@ fn view_active(s: &mut Session, p: &Value) -> Result<Value> {
+     view_active_plain(s, p)
+ }
+ 
++/// Vista livre: sai da câmera do efeito para a Custom View 1 com o mesmo enquadramento, para olhar
++/// em volta sem mexer na câmera (é o que o Blender faz ao girar de dentro da câmera). Numa vista que
++/// já não é a câmera não muda nada.
++fn free_view(s: &mut Session, p: &Value) -> Result<Value> {
++    let cid = comp_id(s, p)?;
++    let vs = views(s, cid).clone();
++    if vs.current != View3D::ActiveCamera {
++        return Ok(json!({"view": vs.current.id()}));
++    }
++    let comp = s.project.comp(cid).ok_or(EngineError::NoComp)?;
++    let t = s.state.times.get(&cid).copied().unwrap_or(Tick::ZERO);
++    let base = camera::default_view_cam(View3D::Default, comp.width as f64, comp.height as f64);
++    let vc = match vs.through_camera(comp, t, vs.active()) {
++        None => base,
++        Some(l) => {
++            let ctx = EvalCtx {
++                project: &s.project,
++                comp_id: cid,
++                comp,
++                time: t,
++                expr: s.expr.as_deref(),
++                footage: None,
++                property_overrides: &[],
++                media_overrides: &[],
++                reads: None,
++            };
++            let st = camera::layer_camera(&ctx, l);
++            let ahead = st.eye + st.forward() * st.zoom;
++            let poi = match l.transform().filter(|_| camera::is_two_node(l)) {
++                Some(tr) => camera::parent_world(&ctx, l).apply(Vec3::from(ctx.v3(l, tr, "poi", camera::arr(ahead)))),
++                None => ahead,
++            };
++            let poi = if (poi - st.eye).length() > 1.0 { poi } else { ahead };
++            ViewCam { eye: camera::arr(st.eye), poi: camera::arr(poi), zoom: st.zoom, ..base }
++        }
++    };
++    views(s, cid).cams.insert(View3D::Custom1, vc);
++    Ok(switch_view(s, cid, View3D::Custom1))
++}
++
+ fn last_view(s: &mut Session, p: &Value) -> Result<Value> {
+     let cid = comp_id(s, p)?;
+     let last = views(s, cid).last;
+@@ -1090,6 +1130,7 @@ pub fn specs() -> Vec<CommandSpec> {
+         cmd!("view.3d.custom1", "Custom View 1", ["View", "Switch 3D View"], Some("F11"), "{comp?}", has_comp, view_custom1),
+         cmd!("view.3d.custom2", "Custom View 2", ["View", "Switch 3D View"], None, "{comp?}", has_comp, view_custom2),
+         cmd!("view.3d.custom3", "Custom View 3", ["View", "Switch 3D View"], None, "{comp?}", has_comp, view_custom3),
++        cmd!("view.free", "Free View from Camera", [], None, "{comp?}", has_comp, free_view),
+         cmd!("view.3d.last", "Switch to Last 3D View", ["View"], None, "{comp?}", has_comp, last_view),
+         cmd!("view.lookAtSelected", "Look at Selected Layers", ["View"], Some("Cmd+Alt+Shift+\\"), "{comp?, layers?}", super::has_layers, |s, p| look_at(
+             s, p, false
 diff --git a/crates/engine/src/home/learn.rs b/crates/engine/src/home/learn.rs
 index 9c89b2dbf..0a8942b32 100644
 --- a/crates/engine/src/home/learn.rs
@@ -9053,10 +9524,10 @@ index 9c89b2dbf..0a8942b32 100644
          s.execute("file.openDemoProject", json!({})).unwrap();
 diff --git a/crates/engine/src/home/learn/vfx.rs b/crates/engine/src/home/learn/vfx.rs
 new file mode 100644
-index 000000000..f36ca6b01
+index 000000000..a949275ee
 --- /dev/null
 +++ b/crates/engine/src/home/learn/vfx.rs
-@@ -0,0 +1,272 @@
+@@ -0,0 +1,279 @@
 +//! As aulas de VFX para Roblox: cada uma faz um pedaço de um efeito de verdade.
 +
 +use serde_json::{Value, json};
@@ -9134,6 +9605,13 @@ index 000000000..f36ca6b01
 +                    &["roblox.testarTextura"],
 +                    vec![("roblox.testarTextura", json!({}))],
 +                ),
++                passo(
++                    "Desenhe vendo em 3D",
++                    "Clique em Ver 2D e 3D lado a lado. À esquerda fica a cena, que gira com o botão do meio. À direita, a textura. Mude a cor ou a espessura e veja o efeito mudar junto.",
++                    "vfxRoblox.dividir",
++                    &["roblox.dividir"],
++                    vec![("roblox.dividir", json!({"ligar": true}))],
++                ),
 +            ],
 +        },
 +        Tutorial {
@@ -9175,9 +9653,9 @@ index 000000000..f36ca6b01
 +                ),
 +                passo(
 +                    "Olhe de outro lado",
-+                    "Aperte C e arraste na imagem para girar a câmera, ou mude a posição dela. No jogo o efeito é visto de qualquer lado, então confira pelo menos dois.",
++                    "Segure o botão do meio do mouse na imagem e arraste: gira como no Blender. Shift junto anda, a roda aproxima. No jogo o efeito é visto de qualquer lado, então confira pelo menos dois.",
 +                    "viewer.comp",
-+                    &["prop.set", "camera.orbit", "view.set3DView", "view.3d.top", "view.3d.left", "view.3d.right", "view.3d.front", "view.3d.custom1"],
++                    &["prop.set", "view.free", "camera.orbit", "view.set3DView", "view.3d.top", "view.3d.left", "view.3d.right", "view.3d.front", "view.3d.custom1"],
 +                    vec![("prop.set", json!({"layer": "Câmera", "path": "transform/position", "value": [60.0, 170.0, -240.0]}))],
 +                ),
 +                passo(
@@ -9636,10 +10114,10 @@ index 000000000..4be7d2af9
 +[{"command":"comp.new","params":{"name":"Espetos · 1 Relevo","width":1024,"height":1024,"frameRate":38.095238095238095,"duration":0.42,"background":"#17161C"}},{"command":"layer.newSolid","params":{"comp":"$1.comp","name":"Ruído em pé","color":"#000000","width":1024,"height":1024}},{"command":"effect.apply","params":{"comp":"$1.comp","layers":["$2.layer"],"effect":"ec.noise.fractal"}},{"command":"prop.set","params":{"comp":"$1.comp","layer":"$2.layer","path":"effects/#1/fractalType","value":0}},{"command":"prop.set","params":{"comp":"$1.comp","layer":"$2.layer","path":"effects/#1/noiseType","value":3}},{"command":"prop.set","params":{"comp":"$1.comp","layer":"$2.layer","path":"effects/#1/contrast","value":230.0}},{"command":"prop.set","params":{"comp":"$1.comp","layer":"$2.layer","path":"effects/#1/brightness","value":0.0}},{"command":"prop.set","params":{"comp":"$1.comp","layer":"$2.layer","path":"effects/#1/overflow","value":0}},{"command":"prop.set","params":{"comp":"$1.comp","layer":"$2.layer","path":"effects/#1/transform/uniformScaling","value":false}},{"command":"prop.set","params":{"comp":"$1.comp","layer":"$2.layer","path":"effects/#1/transform/scaleWidth","value":24.0}},{"command":"prop.set","params":{"comp":"$1.comp","layer":"$2.layer","path":"effects/#1/transform/scaleHeight","value":1500.0}},{"command":"prop.set","params":{"comp":"$1.comp","layer":"$2.layer","path":"effects/#1/complexity","value":3.0}},{"command":"prop.set","params":{"comp":"$1.comp","layer":"$2.layer","path":"effects/#1/evolutionOptions/seed","value":5.0}},{"command":"prop.addKey","params":{"comp":"$1.comp","layer":"$2.layer","path":"effects/#1/evolution","time":0.0,"value":0.0,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$1.comp","layer":"$2.layer","path":"effects/#1/evolution","time":0.42,"value":55.0,"snapToFrame":false}},{"command":"layer.newSolid","params":{"comp":"$1.comp","name":"Degradê do centro para fora","color":"#000000","width":1024,"height":1024}},{"command":"effect.apply","params":{"comp":"$1.comp","layers":["$16.layer"],"effect":"ec.generate.gradientramp"}},{"command":"prop.set","params":{"comp":"$1.comp","layer":"$16.layer","path":"effects/#1/start","value":[512.0,175.0]}},{"command":"prop.set","params":{"comp":"$1.comp","layer":"$16.layer","path":"effects/#1/end","value":[512.0,930.0]}},{"command":"prop.set","params":{"comp":"$1.comp","layer":"$16.layer","path":"effects/#1/startColor","value":"#FFFFFF"}},{"command":"prop.set","params":{"comp":"$1.comp","layer":"$16.layer","path":"effects/#1/endColor","value":"#000000"}},{"command":"prop.set","params":{"comp":"$1.comp","layer":"$16.layer","path":"transform/opacity","value":54.0}},{"command":"comp.new","params":{"name":"Textura · Explosão","width":1024,"height":1024,"frameRate":38.095238095238095,"duration":0.42,"background":"#17161C"}},{"command":"layer.addItem","params":{"comp":"$23.comp","item":"$1.comp","index":1}},{"command":"layer.rename","params":{"comp":"$23.comp","layer":"$24.layer","name":"Tinta preta · corte"}},{"command":"effect.apply","params":{"comp":"$23.comp","layers":["$24.layer"],"effect":"ec.color.levels"}},{"command":"prop.addKey","params":{"comp":"$23.comp","layer":"$24.layer","path":"effects/#1/inBlack","time":0.0,"value":0.93,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$23.comp","layer":"$24.layer","path":"effects/#1/inBlack","time":0.06,"value":0.488,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$23.comp","layer":"$24.layer","path":"effects/#1/inBlack","time":0.14,"value":0.51,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$23.comp","layer":"$24.layer","path":"effects/#1/inBlack","time":0.42,"value":0.7,"snapToFrame":false}},{"command":"keys.setEase","params":{"comp":"$23.comp","layer":"$24.layer","path":"effects/#1/inBlack","time":0.0,"side":"out","speed":0,"influence":85}},{"command":"keys.setEase","params":{"comp":"$23.comp","layer":"$24.layer","path":"effects/#1/inBlack","time":0.06,"side":"in","speed":0,"influence":85}},{"command":"prop.addKey","params":{"comp":"$23.comp","layer":"$24.layer","path":"effects/#1/inWhite","time":0.0,"value":0.9500000000000001,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$23.comp","layer":"$24.layer","path":"effects/#1/inWhite","time":0.06,"value":0.508,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$23.comp","layer":"$24.layer","path":"effects/#1/inWhite","time":0.14,"value":0.53,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$23.comp","layer":"$24.layer","path":"effects/#1/inWhite","time":0.42,"value":0.72,"snapToFrame":false}},{"command":"keys.setEase","params":{"comp":"$23.comp","layer":"$24.layer","path":"effects/#1/inWhite","time":0.0,"side":"out","speed":0,"influence":85}},{"command":"keys.setEase","params":{"comp":"$23.comp","layer":"$24.layer","path":"effects/#1/inWhite","time":0.06,"side":"in","speed":0,"influence":85}},{"command":"effect.apply","params":{"comp":"$23.comp","layers":["$24.layer"],"effect":"ec.distort.polar"}},{"command":"prop.set","params":{"comp":"$23.comp","layer":"$24.layer","path":"effects/#2/interpolation","value":100.0}},{"command":"prop.set","params":{"comp":"$23.comp","layer":"$24.layer","path":"effects/#2/conversion","value":0}},{"command":"layer.newSolid","params":{"comp":"$23.comp","name":"Tinta preta","color":"#0A0108","width":1024,"height":1024}},{"command":"layer.setTrackMatte","params":{"comp":"$23.comp","layers":["$42.layer"],"matte":"$24.layer","kind":"luma"}},{"command":"layer.addItem","params":{"comp":"$23.comp","item":"$1.comp","index":1}},{"command":"layer.rename","params":{"comp":"$23.comp","layer":"$44.layer","name":"Borda roxa · corte"}},{"command":"effect.apply","params":{"comp":"$23.comp","layers":["$44.layer"],"effect":"ec.color.levels"}},{"command":"prop.addKey","params":{"comp":"$23.comp","layer":"$44.layer","path":"effects/#1/inBlack","time":0.0,"value":0.93,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$23.comp","layer":"$44.layer","path":"effects/#1/inBlack","time":0.06,"value":0.5529999999999999,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$23.comp","layer":"$44.layer","path":"effects/#1/inBlack","time":0.14,"value":0.575,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$23.comp","layer":"$44.layer","path":"effects/#1/inBlack","time":0.42,"value":0.8,"snapToFrame":false}},{"command":"keys.setEase","params":{"comp":"$23.comp","layer":"$44.layer","path":"effects/#1/inBlack","time":0.0,"side":"out","speed":0,"influence":85}},{"command":"keys.setEase","params":{"comp":"$23.comp","layer":"$44.layer","path":"effects/#1/inBlack","time":0.06,"side":"in","speed":0,"influence":85}},{"command":"prop.addKey","params":{"comp":"$23.comp","layer":"$44.layer","path":"effects/#1/inWhite","time":0.0,"value":0.9500000000000001,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$23.comp","layer":"$44.layer","path":"effects/#1/inWhite","time":0.06,"value":0.573,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$23.comp","layer":"$44.layer","path":"effects/#1/inWhite","time":0.14,"value":0.595,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$23.comp","layer":"$44.layer","path":"effects/#1/inWhite","time":0.42,"value":0.8200000000000001,"snapToFrame":false}},{"command":"keys.setEase","params":{"comp":"$23.comp","layer":"$44.layer","path":"effects/#1/inWhite","time":0.0,"side":"out","speed":0,"influence":85}},{"command":"keys.setEase","params":{"comp":"$23.comp","layer":"$44.layer","path":"effects/#1/inWhite","time":0.06,"side":"in","speed":0,"influence":85}},{"command":"effect.apply","params":{"comp":"$23.comp","layers":["$44.layer"],"effect":"ec.distort.polar"}},{"command":"prop.set","params":{"comp":"$23.comp","layer":"$44.layer","path":"effects/#2/interpolation","value":100.0}},{"command":"prop.set","params":{"comp":"$23.comp","layer":"$44.layer","path":"effects/#2/conversion","value":0}},{"command":"layer.newSolid","params":{"comp":"$23.comp","name":"Borda roxa","color":"#7A0BD6","width":1024,"height":1024}},{"command":"layer.setTrackMatte","params":{"comp":"$23.comp","layers":["$62.layer"],"matte":"$44.layer","kind":"luma"}},{"command":"layer.addItem","params":{"comp":"$23.comp","item":"$1.comp","index":1}},{"command":"layer.rename","params":{"comp":"$23.comp","layer":"$64.layer","name":"Borda rosa · corte"}},{"command":"effect.apply","params":{"comp":"$23.comp","layers":["$64.layer"],"effect":"ec.color.levels"}},{"command":"prop.addKey","params":{"comp":"$23.comp","layer":"$64.layer","path":"effects/#1/inBlack","time":0.0,"value":0.93,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$23.comp","layer":"$64.layer","path":"effects/#1/inBlack","time":0.06,"value":0.588,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$23.comp","layer":"$64.layer","path":"effects/#1/inBlack","time":0.14,"value":0.61,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$23.comp","layer":"$64.layer","path":"effects/#1/inBlack","time":0.42,"value":0.84,"snapToFrame":false}},{"command":"keys.setEase","params":{"comp":"$23.comp","layer":"$64.layer","path":"effects/#1/inBlack","time":0.0,"side":"out","speed":0,"influence":85}},{"command":"keys.setEase","params":{"comp":"$23.comp","layer":"$64.layer","path":"effects/#1/inBlack","time":0.06,"side":"in","speed":0,"influence":85}},{"command":"prop.addKey","params":{"comp":"$23.comp","layer":"$64.layer","path":"effects/#1/inWhite","time":0.0,"value":0.9500000000000001,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$23.comp","layer":"$64.layer","path":"effects/#1/inWhite","time":0.06,"value":0.608,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$23.comp","layer":"$64.layer","path":"effects/#1/inWhite","time":0.14,"value":0.63,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$23.comp","layer":"$64.layer","path":"effects/#1/inWhite","time":0.42,"value":0.86,"snapToFrame":false}},{"command":"keys.setEase","params":{"comp":"$23.comp","layer":"$64.layer","path":"effects/#1/inWhite","time":0.0,"side":"out","speed":0,"influence":85}},{"command":"keys.setEase","params":{"comp":"$23.comp","layer":"$64.layer","path":"effects/#1/inWhite","time":0.06,"side":"in","speed":0,"influence":85}},{"command":"effect.apply","params":{"comp":"$23.comp","layers":["$64.layer"],"effect":"ec.distort.polar"}},{"command":"prop.set","params":{"comp":"$23.comp","layer":"$64.layer","path":"effects/#2/interpolation","value":100.0}},{"command":"prop.set","params":{"comp":"$23.comp","layer":"$64.layer","path":"effects/#2/conversion","value":0}},{"command":"layer.newSolid","params":{"comp":"$23.comp","name":"Borda rosa","color":"#FF1F8F","width":1024,"height":1024}},{"command":"layer.setTrackMatte","params":{"comp":"$23.comp","layers":["$82.layer"],"matte":"$64.layer","kind":"luma"}},{"command":"layer.addItem","params":{"comp":"$23.comp","item":"$1.comp","index":1}},{"command":"layer.rename","params":{"comp":"$23.comp","layer":"$84.layer","name":"Miolo branco · corte"}},{"command":"effect.apply","params":{"comp":"$23.comp","layers":["$84.layer"],"effect":"ec.color.levels"}},{"command":"prop.addKey","params":{"comp":"$23.comp","layer":"$84.layer","path":"effects/#1/inBlack","time":0.0,"value":0.93,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$23.comp","layer":"$84.layer","path":"effects/#1/inBlack","time":0.06,"value":0.658,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$23.comp","layer":"$84.layer","path":"effects/#1/inBlack","time":0.14,"value":0.68,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$23.comp","layer":"$84.layer","path":"effects/#1/inBlack","time":0.42,"value":0.95,"snapToFrame":false}},{"command":"keys.setEase","params":{"comp":"$23.comp","layer":"$84.layer","path":"effects/#1/inBlack","time":0.0,"side":"out","speed":0,"influence":85}},{"command":"keys.setEase","params":{"comp":"$23.comp","layer":"$84.layer","path":"effects/#1/inBlack","time":0.06,"side":"in","speed":0,"influence":85}},{"command":"prop.addKey","params":{"comp":"$23.comp","layer":"$84.layer","path":"effects/#1/inWhite","time":0.0,"value":0.9500000000000001,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$23.comp","layer":"$84.layer","path":"effects/#1/inWhite","time":0.06,"value":0.678,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$23.comp","layer":"$84.layer","path":"effects/#1/inWhite","time":0.14,"value":0.7000000000000001,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$23.comp","layer":"$84.layer","path":"effects/#1/inWhite","time":0.42,"value":0.97,"snapToFrame":false}},{"command":"keys.setEase","params":{"comp":"$23.comp","layer":"$84.layer","path":"effects/#1/inWhite","time":0.0,"side":"out","speed":0,"influence":85}},{"command":"keys.setEase","params":{"comp":"$23.comp","layer":"$84.layer","path":"effects/#1/inWhite","time":0.06,"side":"in","speed":0,"influence":85}},{"command":"effect.apply","params":{"comp":"$23.comp","layers":["$84.layer"],"effect":"ec.distort.polar"}},{"command":"prop.set","params":{"comp":"$23.comp","layer":"$84.layer","path":"effects/#2/interpolation","value":100.0}},{"command":"prop.set","params":{"comp":"$23.comp","layer":"$84.layer","path":"effects/#2/conversion","value":0}},{"command":"layer.newSolid","params":{"comp":"$23.comp","name":"Miolo branco","color":"#FFFFFF","width":1024,"height":1024}},{"command":"layer.setTrackMatte","params":{"comp":"$23.comp","layers":["$102.layer"],"matte":"$84.layer","kind":"luma"}},{"command":"comp.new","params":{"name":"Fitas · 1 Traços","width":1024,"height":1024,"frameRate":29.09090909090909,"duration":0.55,"background":"#17161C"}},{"command":"layer.newShape","params":{"comp":"$104.comp","kind":"none","name":"Fita 1"}},{"command":"shape.newPath","params":{"comp":"$104.comp","layer":"$105.layer","vertices":[[512.0,512.0],[561.1011206017963,516.0510776373476],[607.8211802328291,531.6897253553797],[649.4666599820716,558.0143391385179],[683.6366021420804,593.5072444458835],[708.3610309439131,636.1221936397882],[722.2145261918765,683.4023368691675],[724.3984020167982,732.6218651151522],[714.7867529536546,780.943159351368]],"closed":false,"space":"comp","fill":false,"inTangents":[[-8.183520100299384,-0.6751796062245982],[-15.970196705471514,-3.2816208925632773],[-14.727589896712553,-6.993876916861723],[-12.635903651541886,-10.302919848417313],[-9.815728493640242,-13.01797575021171],[-6.429654008299356,-14.982515403880655],[-2.672895178814182,-16.08327857922734],[1.237962206370317,-16.256803747033416],[1.6019415105239243,-8.053549039369292]],"outTangents":[[8.183520100299384,0.6751796062245982],[15.970196705471514,3.2816208925632773],[14.727589896712553,6.993876916861723],[12.635903651541886,10.302919848417313],[9.815728493640242,13.01797575021171],[6.429654008299356,14.982515403880655],[2.672895178814182,16.08327857922734],[-1.237962206370317,16.256803747033416],[-1.6019415105239243,8.053549039369292]],"stroke":"#FFFFFF","strokeWidth":12}},{"command":"layer.addShapeItem","params":{"comp":"$104.comp","layer":"$105.layer","kind":"trim"}},{"command":"shape.stroke.taper","params":{"comp":"$104.comp","layer":"$105.layer","units":"percent","startLength":25,"endLength":75,"startWidth":0,"endWidth":0,"startEase":40,"endEase":60}},{"command":"prop.addKey","params":{"comp":"$104.comp","layer":"$105.layer","path":"contents/trim/end","time":0.0033257547839794957,"value":0.0,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$104.comp","layer":"$105.layer","path":"contents/trim/end","time":0.12332575478397949,"value":100.0,"snapToFrame":false}},{"command":"keys.setEase","params":{"comp":"$104.comp","layer":"$105.layer","path":"contents/trim/end","time":0.0033257547839794957,"side":"out","speed":0,"influence":85}},{"command":"keys.setEase","params":{"comp":"$104.comp","layer":"$105.layer","path":"contents/trim/end","time":0.12332575478397949,"side":"in","speed":0,"influence":85}},{"command":"prop.addKey","params":{"comp":"$104.comp","layer":"$105.layer","path":"contents/trim/start","time":0.1033257547839795,"value":0.0,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$104.comp","layer":"$105.layer","path":"contents/trim/start","time":0.42425456231761194,"value":100.0,"snapToFrame":false}},{"command":"keys.setEase","params":{"comp":"$104.comp","layer":"$105.layer","path":"contents/trim/start","time":0.1033257547839795,"side":"out","speed":0,"influence":85}},{"command":"layer.newShape","params":{"comp":"$104.comp","kind":"none","name":"Fita 2"}},{"command":"shape.newPath","params":{"comp":"$104.comp","layer":"$116.layer","vertices":[[512.0,512.0],[560.054223233105,546.8139552560666],[613.9437212746391,571.656295160753],[671.6256335448738,585.5852882312313],[730.9133353948022,588.0729096780135],[789.5593293829268,579.0248579400236],[845.3404441376196,558.784129498777],[896.1421110589307,528.1180164564521],[940.0385240712857,488.18901977788215]],"closed":false,"space":"comp","fill":false,"inTangents":[[-8.009037205517492,-5.802325876011101],[-16.990620212439847,-9.942715860125494],[-18.59523505196148,-6.4618888291941134],[-19.49493568669385,-2.7361024195434234],[-19.65561597300882,1.0934050485346158],[-19.071184790469562,4.88146336320608],[-17.763796946000657,8.48447358059525],[-15.783013322277688,11.765851620149144],[-7.316068835392495,6.654832779761658]],"outTangents":[[8.009037205517492,5.802325876011101],[16.990620212439847,9.942715860125494],[18.59523505196148,6.4618888291941134],[19.49493568669385,2.7361024195434234],[19.65561597300882,-1.0934050485346158],[19.071184790469562,-4.88146336320608],[17.763796946000657,-8.48447358059525],[15.783013322277688,-11.765851620149144],[7.316068835392495,-6.654832779761658]],"stroke":"#FFFFFF","strokeWidth":42}},{"command":"layer.addShapeItem","params":{"comp":"$104.comp","layer":"$116.layer","kind":"trim"}},{"command":"shape.stroke.taper","params":{"comp":"$104.comp","layer":"$116.layer","units":"percent","startLength":25,"endLength":75,"startWidth":0,"endWidth":0,"startEase":40,"endEase":60}},{"command":"prop.addKey","params":{"comp":"$104.comp","layer":"$116.layer","path":"contents/trim/end","time":0.018012245475010066,"value":0.0,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$104.comp","layer":"$116.layer","path":"contents/trim/end","time":0.13801224547501006,"value":100.0,"snapToFrame":false}},{"command":"keys.setEase","params":{"comp":"$104.comp","layer":"$116.layer","path":"contents/trim/end","time":0.018012245475010066,"side":"out","speed":0,"influence":85}},{"command":"keys.setEase","params":{"comp":"$104.comp","layer":"$116.layer","path":"contents/trim/end","time":0.13801224547501006,"side":"in","speed":0,"influence":85}},{"command":"prop.addKey","params":{"comp":"$104.comp","layer":"$116.layer","path":"contents/trim/start","time":0.11801224547501007,"value":0.0,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$104.comp","layer":"$116.layer","path":"contents/trim/start","time":0.4847592880399996,"value":100.0,"snapToFrame":false}},{"command":"keys.setEase","params":{"comp":"$104.comp","layer":"$116.layer","path":"contents/trim/start","time":0.11801224547501007,"side":"out","speed":0,"influence":85}},{"command":"layer.newShape","params":{"comp":"$104.comp","kind":"none","name":"Fita 3"}},{"command":"shape.newPath","params":{"comp":"$104.comp","layer":"$127.layer","vertices":[[512.0,512.0],[538.2951252566451,556.3487480754776],[576.6225995612799,590.83424910928],[623.4923047936712,612.3162369026286],[674.6362632044535,618.8385513845445],[725.3972815079123,609.8072674824216],[771.1530371274472,586.0447782228714],[807.7369890976024,549.7149072298413],[831.8177852748494,504.1258699117018]],"closed":false,"space":"comp","fill":false,"inTangents":[[-4.3825208761075105,-7.391458012579601],[-10.770433260213318,-13.139041518213332],[-14.199529922837693,-9.327914804525165],[-16.335610607195594,-4.66738371254409],[-16.984162785706854,0.41816157003449916],[-16.08612898716562,5.465628860278855],[-13.72328459828168,10.015393375430051],[-10.110791357900363,13.653151385194937],[-4.013466029541159,7.598172886356584]],"outTangents":[[4.3825208761075105,7.391458012579601],[10.770433260213318,13.139041518213332],[14.199529922837693,9.327914804525165],[16.335610607195594,4.66738371254409],[16.984162785706854,-0.41816157003449916],[16.08612898716562,-5.465628860278855],[13.72328459828168,-10.015393375430051],[10.110791357900363,-13.653151385194937],[4.013466029541159,-7.598172886356584]],"stroke":"#FFFFFF","strokeWidth":24}},{"command":"layer.addShapeItem","params":{"comp":"$104.comp","layer":"$127.layer","kind":"trim"}},{"command":"shape.stroke.taper","params":{"comp":"$104.comp","layer":"$127.layer","units":"percent","startLength":25,"endLength":75,"startWidth":0,"endWidth":0,"startEase":40,"endEase":60}},{"command":"prop.addKey","params":{"comp":"$104.comp","layer":"$127.layer","path":"contents/trim/end","time":0.040022391927148314,"value":0.0,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$104.comp","layer":"$127.layer","path":"contents/trim/end","time":0.16002239192714832,"value":100.0,"snapToFrame":false}},{"command":"keys.setEase","params":{"comp":"$104.comp","layer":"$127.layer","path":"contents/trim/end","time":0.040022391927148314,"side":"out","speed":0,"influence":85}},{"command":"keys.setEase","params":{"comp":"$104.comp","layer":"$127.layer","path":"contents/trim/end","time":0.16002239192714832,"side":"in","speed":0,"influence":85}},{"command":"prop.addKey","params":{"comp":"$104.comp","layer":"$127.layer","path":"contents/trim/start","time":0.14002239192714833,"value":0.0,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$104.comp","layer":"$127.layer","path":"contents/trim/start","time":0.3909496988830784,"value":100.0,"snapToFrame":false}},{"command":"keys.setEase","params":{"comp":"$104.comp","layer":"$127.layer","path":"contents/trim/start","time":0.14002239192714833,"side":"out","speed":0,"influence":85}},{"command":"layer.newShape","params":{"comp":"$104.comp","kind":"none","name":"Fita 4"}},{"command":"shape.newPath","params":{"comp":"$104.comp","layer":"$138.layer","vertices":[[512.0,512.0],[500.72653509456194,567.7047844125832],[480.13980548373354,620.679312077841],[450.84012706473914,669.3788281120895],[413.6818882261662,712.3832383957115],[369.7486355977777,748.4385199910162],[320.3214774696306,776.4932888690815],[266.84172624733117,795.729458618475],[210.86886930188268,805.5860961176872]],"closed":false,"space":"comp","fill":false,"inTangents":[[1.8789108175730103,-9.284130735430532],[5.310032419377744,-18.11321867964017],[8.314401338303801,-16.945673949917722],[11.076319542927886,-15.283987719645078],[13.515248577826904,-13.176615313154437],[15.5600684594226,-10.685008412228342],[17.151151558407758,-7.881823104576465],[18.242101361291322,-4.8488012081009515],[9.32880949090808,-1.6427729165353828]],"outTangents":[[-1.8789108175730103,9.284130735430532],[-5.310032419377744,18.11321867964017],[-8.314401338303801,16.945673949917722],[-11.076319542927886,15.283987719645078],[-13.515248577826904,13.176615313154437],[-15.5600684594226,10.685008412228342],[-17.151151558407758,7.881823104576465],[-18.242101361291322,4.8488012081009515],[-9.32880949090808,1.6427729165353828]],"stroke":"#FFFFFF","strokeWidth":42}},{"command":"layer.addShapeItem","params":{"comp":"$104.comp","layer":"$138.layer","kind":"trim"}},{"command":"shape.stroke.taper","params":{"comp":"$104.comp","layer":"$138.layer","units":"percent","startLength":25,"endLength":75,"startWidth":0,"endWidth":0,"startEase":40,"endEase":60}},{"command":"prop.addKey","params":{"comp":"$104.comp","layer":"$138.layer","path":"contents/trim/end","time":0.016870123770721796,"value":0.0,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$104.comp","layer":"$138.layer","path":"contents/trim/end","time":0.1368701237707218,"value":100.0,"snapToFrame":false}},{"command":"keys.setEase","params":{"comp":"$104.comp","layer":"$138.layer","path":"contents/trim/end","time":0.016870123770721796,"side":"out","speed":0,"influence":85}},{"command":"keys.setEase","params":{"comp":"$104.comp","layer":"$138.layer","path":"contents/trim/end","time":0.1368701237707218,"side":"in","speed":0,"influence":85}},{"command":"prop.addKey","params":{"comp":"$104.comp","layer":"$138.layer","path":"contents/trim/start","time":0.1168701237707218,"value":0.0,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$104.comp","layer":"$138.layer","path":"contents/trim/start","time":0.4220690959762976,"value":100.0,"snapToFrame":false}},{"command":"keys.setEase","params":{"comp":"$104.comp","layer":"$138.layer","path":"contents/trim/start","time":0.1168701237707218,"side":"out","speed":0,"influence":85}},{"command":"layer.newShape","params":{"comp":"$104.comp","kind":"none","name":"Fita 5"}},{"command":"shape.newPath","params":{"comp":"$104.comp","layer":"$149.layer","vertices":[[512.0,512.0],[477.57428435090105,550.1013668173593],[437.1531197265324,581.7711237111732],[391.9216354665822,606.0807284579696],[343.2059971967135,622.3174349978715],[292.4345242825799,630.0051908103947],[241.09581218472493,628.9185945481398],[190.69508754702142,619.0895046971938],[142.71007566671804,600.8061055014554]],"closed":false,"space":"comp","fill":false,"inTangents":[[5.737619274849824,-6.350227802893225],[12.474480045577934,-11.628520618528873],[14.275441480719811,-9.329893606768374],[15.657853754969816,-6.757718547783043],[16.581185197333713,-3.987410392070842],[17.01836416866476,-1.1001932583780558],[16.95657278925975,1.819281018866813],[16.397622753001148,4.685414841114077],[7.997501980050562,3.0472331992897352]],"outTangents":[[-5.737619274849824,6.350227802893225],[-12.474480045577934,11.628520618528873],[-14.275441480719811,9.329893606768374],[-15.657853754969816,6.757718547783043],[-16.581185197333713,3.987410392070842],[-17.01836416866476,1.1001932583780558],[-16.95657278925975,-1.819281018866813],[-16.397622753001148,-4.685414841114077],[-7.997501980050562,-3.0472331992897352]],"stroke":"#FFFFFF","strokeWidth":42}},{"command":"layer.addShapeItem","params":{"comp":"$104.comp","layer":"$149.layer","kind":"trim"}},{"command":"shape.stroke.taper","params":{"comp":"$104.comp","layer":"$149.layer","units":"percent","startLength":25,"endLength":75,"startWidth":0,"endWidth":0,"startEase":40,"endEase":60}},{"command":"prop.addKey","params":{"comp":"$104.comp","layer":"$149.layer","path":"contents/trim/end","time":0.04202313397088861,"value":0.0,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$104.comp","layer":"$149.layer","path":"contents/trim/end","time":0.1620231339708886,"value":100.0,"snapToFrame":false}},{"command":"keys.setEase","params":{"comp":"$104.comp","layer":"$149.layer","path":"contents/trim/end","time":0.04202313397088861,"side":"out","speed":0,"influence":85}},{"command":"keys.setEase","params":{"comp":"$104.comp","layer":"$149.layer","path":"contents/trim/end","time":0.1620231339708886,"side":"in","speed":0,"influence":85}},{"command":"prop.addKey","params":{"comp":"$104.comp","layer":"$149.layer","path":"contents/trim/start","time":0.14202313397088862,"value":0.0,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$104.comp","layer":"$149.layer","path":"contents/trim/start","time":0.36115381349190506,"value":100.0,"snapToFrame":false}},{"command":"keys.setEase","params":{"comp":"$104.comp","layer":"$149.layer","path":"contents/trim/start","time":0.14202313397088862,"side":"out","speed":0,"influence":85}},{"command":"layer.newShape","params":{"comp":"$104.comp","kind":"none","name":"Fita 6"}},{"command":"shape.newPath","params":{"comp":"$104.comp","layer":"$160.layer","vertices":[[512.0,512.0],[454.3540917255343,518.0236068019636],[397.5751729158817,506.3836343578532],[346.94935504973546,478.16376290037556],[307.1898965432629,435.99125954848927],[281.99839887820906,383.792380009898],[273.7201878861409,326.4268345800533],[283.12596415568555,269.2353496154185],[309.3400508873052,217.5424464611179]],"closed":false,"space":"comp","fill":false,"inTangents":[[9.607651379077614,-1.0039344669939396],[19.070804514019716,0.9360609403577959],[17.900789445966478,6.643307316931346],[15.064212728769803,11.732062468227326],[10.825159361921067,15.72856381507959],[5.578284776187,18.260737494739328],[-0.18792754624608202,19.09283839907992],[-5.936643833527389,18.14739801982257],[-4.3690144552699435,8.615483859050102]],"outTangents":[[-9.607651379077614,1.0039344669939396],[-19.070804514019716,-0.9360609403577959],[-17.900789445966478,-6.643307316931346],[-15.064212728769803,-11.732062468227326],[-10.825159361921067,-15.72856381507959],[-5.578284776187,-18.260737494739328],[0.18792754624608202,-19.09283839907992],[5.936643833527389,-18.14739801982257],[4.3690144552699435,-8.615483859050102]],"stroke":"#FFFFFF","strokeWidth":42}},{"command":"layer.addShapeItem","params":{"comp":"$104.comp","layer":"$160.layer","kind":"trim"}},{"command":"shape.stroke.taper","params":{"comp":"$104.comp","layer":"$160.layer","units":"percent","startLength":25,"endLength":75,"startWidth":0,"endWidth":0,"startEase":40,"endEase":60}},{"command":"prop.addKey","params":{"comp":"$104.comp","layer":"$160.layer","path":"contents/trim/end","time":0.009756258656809493,"value":0.0,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$104.comp","layer":"$160.layer","path":"contents/trim/end","time":0.12975625865680948,"value":100.0,"snapToFrame":false}},{"command":"keys.setEase","params":{"comp":"$104.comp","layer":"$160.layer","path":"contents/trim/end","time":0.009756258656809493,"side":"out","speed":0,"influence":85}},{"command":"keys.setEase","params":{"comp":"$104.comp","layer":"$160.layer","path":"contents/trim/end","time":0.12975625865680948,"side":"in","speed":0,"influence":85}},{"command":"prop.addKey","params":{"comp":"$104.comp","layer":"$160.layer","path":"contents/trim/start","time":0.10975625865680949,"value":0.0,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$104.comp","layer":"$160.layer","path":"contents/trim/start","time":0.4277969725119024,"value":100.0,"snapToFrame":false}},{"command":"keys.setEase","params":{"comp":"$104.comp","layer":"$160.layer","path":"contents/trim/start","time":0.10975625865680949,"side":"out","speed":0,"influence":85}},{"command":"layer.newShape","params":{"comp":"$104.comp","kind":"none","name":"Fita 7"}},{"command":"shape.newPath","params":{"comp":"$104.comp","layer":"$171.layer","vertices":[[512.0,512.0],[457.77376390844853,514.7829516667603],[405.3161249385836,528.7981439359912],[356.9275516394001,553.4309569037737],[314.73006843272645,587.6011472991855],[280.5741967082016,629.8102212925107],[255.957802366937,678.2071491936861],[241.96040866014616,730.6695401995609],[239.19585495655997,784.8967173661458]],"closed":false,"space":"comp","fill":false,"inTangents":[[9.037706015258578,-0.4638252777933758],[17.780645843569403,-2.799690655998537],[16.807702044841403,-6.441334206168904],[15.097676084309521,-9.800500560532384],[12.725559155199752,-12.729877398122843],[9.795377677631578,-15.10100031575009],[6.435631341342575,-16.809886484508354],[2.793657901729503,-17.78159469540996],[0.46075895059769795,-9.037862861097494]],"outTangents":[[-9.037706015258578,0.4638252777933758],[-17.780645843569403,2.799690655998537],[-16.807702044841403,6.441334206168904],[-15.097676084309521,9.800500560532384],[-12.725559155199752,12.729877398122843],[-9.795377677631578,15.10100031575009],[-6.435631341342575,16.809886484508354],[-2.793657901729503,17.78159469540996],[-0.46075895059769795,9.037862861097494]],"stroke":"#FFFFFF","strokeWidth":12}},{"command":"layer.addShapeItem","params":{"comp":"$104.comp","layer":"$171.layer","kind":"trim"}},{"command":"shape.stroke.taper","params":{"comp":"$104.comp","layer":"$171.layer","units":"percent","startLength":25,"endLength":75,"startWidth":0,"endWidth":0,"startEase":40,"endEase":60}},{"command":"prop.addKey","params":{"comp":"$104.comp","layer":"$171.layer","path":"contents/trim/end","time":0.004053773003191497,"value":0.0,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$104.comp","layer":"$171.layer","path":"contents/trim/end","time":0.1240537730031915,"value":100.0,"snapToFrame":false}},{"command":"keys.setEase","params":{"comp":"$104.comp","layer":"$171.layer","path":"contents/trim/end","time":0.004053773003191497,"side":"out","speed":0,"influence":85}},{"command":"keys.setEase","params":{"comp":"$104.comp","layer":"$171.layer","path":"contents/trim/end","time":0.1240537730031915,"side":"in","speed":0,"influence":85}},{"command":"prop.addKey","params":{"comp":"$104.comp","layer":"$171.layer","path":"contents/trim/start","time":0.1040537730031915,"value":0.0,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$104.comp","layer":"$171.layer","path":"contents/trim/start","time":0.43402715876859516,"value":100.0,"snapToFrame":false}},{"command":"keys.setEase","params":{"comp":"$104.comp","layer":"$171.layer","path":"contents/trim/start","time":0.1040537730031915,"side":"out","speed":0,"influence":85}},{"command":"layer.newShape","params":{"comp":"$104.comp","kind":"none","name":"Fita 8"}},{"command":"shape.newPath","params":{"comp":"$104.comp","layer":"$182.layer","vertices":[[512.0,512.0],[504.54118633825397,457.23298386916593],[512.5165714154879,402.5388051114085],[535.3042706753371,352.18226909513396],[571.1274021105323,310.08995137215254],[617.1926395074264,279.54402102646696],[669.9080234251929,262.9263119329074],[725.1630459919461,261.5325980945304],[778.6491697686688,275.4715550302838]],"closed":false,"space":"comp","fill":false,"inTangents":[[1.2431356102910058,9.127836021805678],[-0.0860952359146457,18.243532481431913],[-5.127180722847186,17.508452462338663],[-9.76847178250741,15.408142289875997],[-13.648061472014888,12.106374678111166],[-16.46343688577677,7.860606573207519],[-17.99506774741995,3.00190382198943],[-18.12352439057931,-2.090873849562731],[-8.914353962787118,-2.3231594892922374]],"outTangents":[[-1.2431356102910058,-9.127836021805678],[0.0860952359146457,-18.243532481431913],[5.127180722847186,-17.508452462338663],[9.76847178250741,-15.408142289875997],[13.648061472014888,-12.106374678111166],[16.46343688577677,-7.860606573207519],[17.99506774741995,-3.00190382198943],[18.12352439057931,2.090873849562731],[8.914353962787118,2.3231594892922374]],"stroke":"#FFFFFF","strokeWidth":16}},{"command":"layer.addShapeItem","params":{"comp":"$104.comp","layer":"$182.layer","kind":"trim"}},{"command":"shape.stroke.taper","params":{"comp":"$104.comp","layer":"$182.layer","units":"percent","startLength":25,"endLength":75,"startWidth":0,"endWidth":0,"startEase":40,"endEase":60}},{"command":"prop.addKey","params":{"comp":"$104.comp","layer":"$182.layer","path":"contents/trim/end","time":0.04986394370860562,"value":0.0,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$104.comp","layer":"$182.layer","path":"contents/trim/end","time":0.1698639437086056,"value":100.0,"snapToFrame":false}},{"command":"keys.setEase","params":{"comp":"$104.comp","layer":"$182.layer","path":"contents/trim/end","time":0.04986394370860562,"side":"out","speed":0,"influence":85}},{"command":"keys.setEase","params":{"comp":"$104.comp","layer":"$182.layer","path":"contents/trim/end","time":0.1698639437086056,"side":"in","speed":0,"influence":85}},{"command":"prop.addKey","params":{"comp":"$104.comp","layer":"$182.layer","path":"contents/trim/start","time":0.14986394370860562,"value":0.0,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$104.comp","layer":"$182.layer","path":"contents/trim/start","time":0.39129175909333047,"value":100.0,"snapToFrame":false}},{"command":"keys.setEase","params":{"comp":"$104.comp","layer":"$182.layer","path":"contents/trim/start","time":0.14986394370860562,"side":"out","speed":0,"influence":85}},{"command":"layer.newShape","params":{"comp":"$104.comp","kind":"none","name":"Fita 9"}},{"command":"shape.newPath","params":{"comp":"$104.comp","layer":"$193.layer","vertices":[[512.0,512.0],[512.4844073369844,461.29707168712974],[523.2640909587483,411.75093146427423],[543.8890379783768,365.4299518718077],[573.4982312940292,324.26786663351464],[610.8555939454972,289.9830442525414],[654.4015908662439,264.0067523280479],[702.3183338440095,247.42340729844295],[752.6054717928452,240.925303968781]],"closed":false,"space":"comp","fill":false,"inTangents":[[-0.0807345561640697,8.450488052145042],[-1.877348493124714,16.708178089287628],[-5.2341051068987285,15.977853302553674],[-8.37235672254682,14.580510805126599],[-11.161092661186728,12.574484603211053],[-13.483893262035773,10.04351905091112],[-15.243789983085398,7.093272825683073],[-16.367313487766882,3.846908059877819],[-8.381189658139268,1.083017221610324]],"outTangents":[[0.0807345561640697,-8.450488052145042],[1.877348493124714,-16.708178089287628],[5.2341051068987285,-15.977853302553674],[8.37235672254682,-14.580510805126599],[11.161092661186728,-12.574484603211053],[13.483893262035773,-10.04351905091112],[15.243789983085398,-7.093272825683073],[16.367313487766882,-3.846908059877819],[8.381189658139268,-1.083017221610324]],"stroke":"#FFFFFF","strokeWidth":24}},{"command":"layer.addShapeItem","params":{"comp":"$104.comp","layer":"$193.layer","kind":"trim"}},{"command":"shape.stroke.taper","params":{"comp":"$104.comp","layer":"$193.layer","units":"percent","startLength":25,"endLength":75,"startWidth":0,"endWidth":0,"startEase":40,"endEase":60}},{"command":"prop.addKey","params":{"comp":"$104.comp","layer":"$193.layer","path":"contents/trim/end","time":0.021796216721438867,"value":0.0,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$104.comp","layer":"$193.layer","path":"contents/trim/end","time":0.14179621672143886,"value":100.0,"snapToFrame":false}},{"command":"keys.setEase","params":{"comp":"$104.comp","layer":"$193.layer","path":"contents/trim/end","time":0.021796216721438867,"side":"out","speed":0,"influence":85}},{"command":"keys.setEase","params":{"comp":"$104.comp","layer":"$193.layer","path":"contents/trim/end","time":0.14179621672143886,"side":"in","speed":0,"influence":85}},{"command":"prop.addKey","params":{"comp":"$104.comp","layer":"$193.layer","path":"contents/trim/start","time":0.12179621672143887,"value":0.0,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$104.comp","layer":"$193.layer","path":"contents/trim/start","time":0.45420298853000274,"value":100.0,"snapToFrame":false}},{"command":"keys.setEase","params":{"comp":"$104.comp","layer":"$193.layer","path":"contents/trim/start","time":0.12179621672143887,"side":"out","speed":0,"influence":85}},{"command":"layer.newShape","params":{"comp":"$104.comp","kind":"none","name":"Fita 10"}},{"command":"shape.newPath","params":{"comp":"$104.comp","layer":"$204.layer","vertices":[[512.0,512.0],[543.9480914747533,472.6992881811369],[582.2012961360938,439.5041254087371],[625.6108936645552,413.4113421005977],[672.8733204193325,395.2044885668915],[722.569314656445,385.43030547399843],[773.2065360901142,384.38230555697936],[823.2643799580167,392.09195961181433],[871.2396398514654,408.32775144666397]],"closed":false,"space":"comp","fill":false,"inTangents":[[-5.324681912458876,6.55011863647718],[-11.700216022682298,12.082645765210486],[-13.610467031633656,9.881324346756534],[-15.112004047206446,7.383272806974266],[-16.159736831981643,4.663506104433215],[-16.722202611796963,1.8036971683186873],[-16.78251088359527,-1.1102756896359836],[-16.338850626891865,-3.9909076482807677],[-7.995876648908127,-2.7059653058082724]],"outTangents":[[5.324681912458876,-6.55011863647718],[11.700216022682298,-12.082645765210486],[13.610467031633656,-9.881324346756534],[15.112004047206446,-7.383272806974266],[16.159736831981643,-4.663506104433215],[16.722202611796963,-1.8036971683186873],[16.78251088359527,1.1102756896359836],[16.338850626891865,3.9909076482807677],[7.995876648908127,2.7059653058082724]],"stroke":"#FFFFFF","strokeWidth":12}},{"command":"layer.addShapeItem","params":{"comp":"$104.comp","layer":"$204.layer","kind":"trim"}},{"command":"shape.stroke.taper","params":{"comp":"$104.comp","layer":"$204.layer","units":"percent","startLength":25,"endLength":75,"startWidth":0,"endWidth":0,"startEase":40,"endEase":60}},{"command":"prop.addKey","params":{"comp":"$104.comp","layer":"$204.layer","path":"contents/trim/end","time":0.03540812441292012,"value":0.0,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$104.comp","layer":"$204.layer","path":"contents/trim/end","time":0.15540812441292012,"value":100.0,"snapToFrame":false}},{"command":"keys.setEase","params":{"comp":"$104.comp","layer":"$204.layer","path":"contents/trim/end","time":0.03540812441292012,"side":"out","speed":0,"influence":85}},{"command":"keys.setEase","params":{"comp":"$104.comp","layer":"$204.layer","path":"contents/trim/end","time":0.15540812441292012,"side":"in","speed":0,"influence":85}},{"command":"prop.addKey","params":{"comp":"$104.comp","layer":"$204.layer","path":"contents/trim/start","time":0.13540812441292013,"value":0.0,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$104.comp","layer":"$204.layer","path":"contents/trim/start","time":0.4043966064037826,"value":100.0,"snapToFrame":false}},{"command":"keys.setEase","params":{"comp":"$104.comp","layer":"$204.layer","path":"contents/trim/start","time":0.13540812441292013,"side":"out","speed":0,"influence":85}},{"command":"layer.newShape","params":{"comp":"$104.comp","kind":"none","name":"Fita 11"}},{"command":"shape.newPath","params":{"comp":"$104.comp","layer":"$215.layer","vertices":[[512.0,512.0],[556.6285515200273,471.5527036458281],[591.6290985689315,422.5358381869335],[615.398734581593,367.19421012122234],[626.8488906975891,308.062278662346],[625.4551885297955,247.84808608779244],[611.2814549193027,189.30923857029583],[584.976798882172,135.12661715063606],[547.745884613972,87.78160246173908]],"closed":false,"space":"comp","fill":false,"inTangents":[[-7.438091920004543,6.741216059028649],[-13.271516428155243,14.91069363551108],[-9.795030510260952,17.39308225410096],[-5.869965354776279,19.078926587431255],[-1.6760756580337481,19.891020672238316],[2.594572629714397,19.792173348675025],[6.746398274603905,18.786911489526062],[10.589261717555132,16.921272684759458],[6.205152378033347,7.8908357814828305]],"outTangents":[[7.438091920004543,-6.741216059028649],[13.271516428155243,-14.91069363551108],[9.795030510260952,-17.39308225410096],[5.869965354776279,-19.078926587431255],[1.6760756580337481,-19.891020672238316],[-2.594572629714397,-19.792173348675025],[-6.746398274603905,-18.786911489526062],[-10.589261717555132,-16.921272684759458],[-6.205152378033347,-7.8908357814828305]],"stroke":"#FFFFFF","strokeWidth":16}},{"command":"layer.addShapeItem","params":{"comp":"$104.comp","layer":"$215.layer","kind":"trim"}},{"command":"shape.stroke.taper","params":{"comp":"$104.comp","layer":"$215.layer","units":"percent","startLength":25,"endLength":75,"startWidth":0,"endWidth":0,"startEase":40,"endEase":60}},{"command":"prop.addKey","params":{"comp":"$104.comp","layer":"$215.layer","path":"contents/trim/end","time":0.014546212724975777,"value":0.0,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$104.comp","layer":"$215.layer","path":"contents/trim/end","time":0.13454621272497577,"value":100.0,"snapToFrame":false}},{"command":"keys.setEase","params":{"comp":"$104.comp","layer":"$215.layer","path":"contents/trim/end","time":0.014546212724975777,"side":"out","speed":0,"influence":85}},{"command":"keys.setEase","params":{"comp":"$104.comp","layer":"$215.layer","path":"contents/trim/end","time":0.13454621272497577,"side":"in","speed":0,"influence":85}},{"command":"prop.addKey","params":{"comp":"$104.comp","layer":"$215.layer","path":"contents/trim/start","time":0.11454621272497578,"value":0.0,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$104.comp","layer":"$215.layer","path":"contents/trim/start","time":0.3641081727061405,"value":100.0,"snapToFrame":false}},{"command":"keys.setEase","params":{"comp":"$104.comp","layer":"$215.layer","path":"contents/trim/start","time":0.11454621272497578,"side":"out","speed":0,"influence":85}},{"command":"layer.newAdjustment","params":{"comp":"$104.comp","name":"Tremido da tinta"}},{"command":"effect.apply","params":{"comp":"$104.comp","layers":["$226.layer"],"effect":"ec.distort.turbulentdisplace"}},{"command":"prop.set","params":{"comp":"$104.comp","layer":"$226.layer","path":"effects/#1/amount","value":34.0}},{"command":"prop.set","params":{"comp":"$104.comp","layer":"$226.layer","path":"effects/#1/size","value":60.0}},{"command":"prop.set","params":{"comp":"$104.comp","layer":"$226.layer","path":"effects/#1/complexity","value":3.0}},{"command":"prop.addKey","params":{"comp":"$104.comp","layer":"$226.layer","path":"effects/#1/evolution","time":0.0,"value":0.0,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$104.comp","layer":"$226.layer","path":"effects/#1/evolution","time":0.55,"value":90.0,"snapToFrame":false}},{"command":"comp.new","params":{"name":"Textura · Fitas","width":1024,"height":1024,"frameRate":29.09090909090909,"duration":0.55,"background":"#17161C"}},{"command":"layer.addItem","params":{"comp":"$233.comp","item":"$104.comp","index":1}},{"command":"layer.rename","params":{"comp":"$233.comp","layer":"$234.layer","name":"Contorno rosa"}},{"command":"effect.apply","params":{"comp":"$233.comp","layers":["$234.layer"],"effect":"ec.channel.minimax"}},{"command":"prop.set","params":{"comp":"$233.comp","layer":"$234.layer","path":"effects/#1/operation","value":1}},{"command":"prop.set","params":{"comp":"$233.comp","layer":"$234.layer","path":"effects/#1/radius","value":3.0}},{"command":"prop.set","params":{"comp":"$233.comp","layer":"$234.layer","path":"effects/#1/channel","value":1}},{"command":"effect.apply","params":{"comp":"$233.comp","layers":["$234.layer"],"effect":"ec.generate.fill"}},{"command":"prop.set","params":{"comp":"$233.comp","layer":"$234.layer","path":"effects/#2/color","value":"#FF1F8F"}},{"command":"layer.addItem","params":{"comp":"$233.comp","item":"$104.comp","index":1}},{"command":"layer.rename","params":{"comp":"$233.comp","layer":"$242.layer","name":"Tinta"}},{"command":"effect.apply","params":{"comp":"$233.comp","layers":["$242.layer"],"effect":"ec.generate.fill"}},{"command":"prop.set","params":{"comp":"$233.comp","layer":"$242.layer","path":"effects/#1/color","value":"#0A0108"}},{"command":"comp.new","params":{"name":"Raio · 1 Linha","width":1024,"height":1024,"frameRate":57.14285714285714,"duration":0.28,"background":"#17161C"}},{"command":"layer.newSolid","params":{"comp":"$246.comp","name":"Raio 1","color":"#000000","width":1024,"height":1024}},{"command":"effect.apply","params":{"comp":"$246.comp","layers":["$247.layer"],"effect":"ec.generate.advancedlightning"}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$247.layer","path":"effects/#1/lightningType","value":1}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$247.layer","path":"effects/#1/origin","value":[512.0,512.0]}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$247.layer","path":"effects/#1/direction","value":[180.17282800643954,208.04156875198208]}},{"command":"prop.addKey","params":{"comp":"$246.comp","layer":"$247.layer","path":"effects/#1/conductivityState","time":0.0,"value":0.0,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$246.comp","layer":"$247.layer","path":"effects/#1/conductivityState","time":0.05600000000000001,"value":9.0,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$246.comp","layer":"$247.layer","path":"effects/#1/conductivityState","time":0.11200000000000002,"value":18.0,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$246.comp","layer":"$247.layer","path":"effects/#1/conductivityState","time":0.168,"value":27.0,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$246.comp","layer":"$247.layer","path":"effects/#1/conductivityState","time":0.22400000000000003,"value":36.0,"snapToFrame":false}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$247.layer","path":"effects/#1/coreSettings/coreRadius","value":4.0}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$247.layer","path":"effects/#1/coreSettings/coreOpacity","value":100.0}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$247.layer","path":"effects/#1/glowSettings/glowRadius","value":0.0}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$247.layer","path":"effects/#1/glowSettings/glowOpacity","value":0.0}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$247.layer","path":"effects/#1/turbulence","value":1.3}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$247.layer","path":"effects/#1/forking","value":9.0}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$247.layer","path":"effects/#1/decay","value":0.25}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$247.layer","path":"effects/#1/compositeOnOriginal","value":false}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$247.layer","path":"effects/#1/expertSettings/complexity","value":5.0}},{"command":"layer.newSolid","params":{"comp":"$246.comp","name":"Raio 2","color":"#000000","width":1024,"height":1024}},{"command":"effect.apply","params":{"comp":"$246.comp","layers":["$266.layer"],"effect":"ec.generate.advancedlightning"}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$266.layer","path":"effects/#1/lightningType","value":1}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$266.layer","path":"effects/#1/origin","value":[512.0,512.0]}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$266.layer","path":"effects/#1/direction","value":[856.1789842780198,222.10204074303903]}},{"command":"prop.addKey","params":{"comp":"$246.comp","layer":"$266.layer","path":"effects/#1/conductivityState","time":0.0,"value":17.0,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$246.comp","layer":"$266.layer","path":"effects/#1/conductivityState","time":0.05600000000000001,"value":26.0,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$246.comp","layer":"$266.layer","path":"effects/#1/conductivityState","time":0.11200000000000002,"value":35.0,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$246.comp","layer":"$266.layer","path":"effects/#1/conductivityState","time":0.168,"value":44.0,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$246.comp","layer":"$266.layer","path":"effects/#1/conductivityState","time":0.22400000000000003,"value":53.0,"snapToFrame":false}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$266.layer","path":"effects/#1/coreSettings/coreRadius","value":4.0}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$266.layer","path":"effects/#1/coreSettings/coreOpacity","value":100.0}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$266.layer","path":"effects/#1/glowSettings/glowRadius","value":0.0}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$266.layer","path":"effects/#1/glowSettings/glowOpacity","value":0.0}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$266.layer","path":"effects/#1/turbulence","value":1.3}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$266.layer","path":"effects/#1/forking","value":9.0}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$266.layer","path":"effects/#1/decay","value":0.25}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$266.layer","path":"effects/#1/compositeOnOriginal","value":false}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$266.layer","path":"effects/#1/expertSettings/complexity","value":5.0}},{"command":"layer.newSolid","params":{"comp":"$246.comp","name":"Raio 3","color":"#000000","width":1024,"height":1024}},{"command":"effect.apply","params":{"comp":"$246.comp","layers":["$285.layer"],"effect":"ec.generate.advancedlightning"}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$285.layer","path":"effects/#1/lightningType","value":1}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$285.layer","path":"effects/#1/origin","value":[512.0,512.0]}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$285.layer","path":"effects/#1/direction","value":[906.9121528506678,727.7414923718914]}},{"command":"prop.addKey","params":{"comp":"$246.comp","layer":"$285.layer","path":"effects/#1/conductivityState","time":0.0,"value":34.0,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$246.comp","layer":"$285.layer","path":"effects/#1/conductivityState","time":0.05600000000000001,"value":43.0,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$246.comp","layer":"$285.layer","path":"effects/#1/conductivityState","time":0.11200000000000002,"value":52.0,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$246.comp","layer":"$285.layer","path":"effects/#1/conductivityState","time":0.168,"value":61.0,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$246.comp","layer":"$285.layer","path":"effects/#1/conductivityState","time":0.22400000000000003,"value":70.0,"snapToFrame":false}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$285.layer","path":"effects/#1/coreSettings/coreRadius","value":4.0}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$285.layer","path":"effects/#1/coreSettings/coreOpacity","value":100.0}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$285.layer","path":"effects/#1/glowSettings/glowRadius","value":0.0}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$285.layer","path":"effects/#1/glowSettings/glowOpacity","value":0.0}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$285.layer","path":"effects/#1/turbulence","value":1.3}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$285.layer","path":"effects/#1/forking","value":9.0}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$285.layer","path":"effects/#1/decay","value":0.25}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$285.layer","path":"effects/#1/compositeOnOriginal","value":false}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$285.layer","path":"effects/#1/expertSettings/complexity","value":5.0}},{"command":"layer.newSolid","params":{"comp":"$246.comp","name":"Raio 4","color":"#000000","width":1024,"height":1024}},{"command":"effect.apply","params":{"comp":"$246.comp","layers":["$304.layer"],"effect":"ec.generate.advancedlightning"}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$304.layer","path":"effects/#1/lightningType","value":1}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$304.layer","path":"effects/#1/origin","value":[512.0,512.0]}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$304.layer","path":"effects/#1/direction","value":[366.51969491142347,937.8350394593365]}},{"command":"prop.addKey","params":{"comp":"$246.comp","layer":"$304.layer","path":"effects/#1/conductivityState","time":0.0,"value":51.0,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$246.comp","layer":"$304.layer","path":"effects/#1/conductivityState","time":0.05600000000000001,"value":60.0,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$246.comp","layer":"$304.layer","path":"effects/#1/conductivityState","time":0.11200000000000002,"value":69.0,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$246.comp","layer":"$304.layer","path":"effects/#1/conductivityState","time":0.168,"value":78.0,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$246.comp","layer":"$304.layer","path":"effects/#1/conductivityState","time":0.22400000000000003,"value":87.0,"snapToFrame":false}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$304.layer","path":"effects/#1/coreSettings/coreRadius","value":4.0}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$304.layer","path":"effects/#1/coreSettings/coreOpacity","value":100.0}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$304.layer","path":"effects/#1/glowSettings/glowRadius","value":0.0}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$304.layer","path":"effects/#1/glowSettings/glowOpacity","value":0.0}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$304.layer","path":"effects/#1/turbulence","value":1.3}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$304.layer","path":"effects/#1/forking","value":9.0}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$304.layer","path":"effects/#1/decay","value":0.25}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$304.layer","path":"effects/#1/compositeOnOriginal","value":false}},{"command":"prop.set","params":{"comp":"$246.comp","layer":"$304.layer","path":"effects/#1/expertSettings/complexity","value":5.0}},{"command":"comp.new","params":{"name":"Textura · Raio grosso","width":1024,"height":1024,"frameRate":57.14285714285714,"duration":0.28,"background":"#17161C"}},{"command":"layer.addItem","params":{"comp":"$323.comp","item":"$246.comp","index":1}},{"command":"layer.rename","params":{"comp":"$323.comp","layer":"$324.layer","name":"Contorno preto"}},{"command":"effect.apply","params":{"comp":"$323.comp","layers":["$324.layer"],"effect":"ec.channel.minimax"}},{"command":"prop.set","params":{"comp":"$323.comp","layer":"$324.layer","path":"effects/#1/operation","value":1}},{"command":"prop.set","params":{"comp":"$323.comp","layer":"$324.layer","path":"effects/#1/radius","value":10.0}},{"command":"prop.set","params":{"comp":"$323.comp","layer":"$324.layer","path":"effects/#1/channel","value":1}},{"command":"effect.apply","params":{"comp":"$323.comp","layers":["$324.layer"],"effect":"ec.generate.fill"}},{"command":"prop.set","params":{"comp":"$323.comp","layer":"$324.layer","path":"effects/#2/color","value":"#0A0108"}},{"command":"layer.addItem","params":{"comp":"$323.comp","item":"$246.comp","index":1}},{"command":"layer.rename","params":{"comp":"$323.comp","layer":"$332.layer","name":"Tubo rosa"}},{"command":"effect.apply","params":{"comp":"$323.comp","layers":["$332.layer"],"effect":"ec.channel.minimax"}},{"command":"prop.set","params":{"comp":"$323.comp","layer":"$332.layer","path":"effects/#1/operation","value":1}},{"command":"prop.set","params":{"comp":"$323.comp","layer":"$332.layer","path":"effects/#1/radius","value":5.0}},{"command":"prop.set","params":{"comp":"$323.comp","layer":"$332.layer","path":"effects/#1/channel","value":1}},{"command":"effect.apply","params":{"comp":"$323.comp","layers":["$332.layer"],"effect":"ec.generate.fill"}},{"command":"prop.set","params":{"comp":"$323.comp","layer":"$332.layer","path":"effects/#2/color","value":"#FF1F8F"}},{"command":"layer.addItem","params":{"comp":"$323.comp","item":"$246.comp","index":1}},{"command":"layer.rename","params":{"comp":"$323.comp","layer":"$340.layer","name":"Luz"}},{"command":"effect.apply","params":{"comp":"$323.comp","layers":["$340.layer"],"effect":"ec.channel.minimax"}},{"command":"prop.set","params":{"comp":"$323.comp","layer":"$340.layer","path":"effects/#1/operation","value":1}},{"command":"prop.set","params":{"comp":"$323.comp","layer":"$340.layer","path":"effects/#1/radius","value":1.0}},{"command":"prop.set","params":{"comp":"$323.comp","layer":"$340.layer","path":"effects/#1/channel","value":1}},{"command":"effect.apply","params":{"comp":"$323.comp","layers":["$340.layer"],"effect":"ec.generate.fill"}},{"command":"prop.set","params":{"comp":"$323.comp","layer":"$340.layer","path":"effects/#2/color","value":"#FFFFFF"}},{"command":"roblox.testarTextura","params":{"comp":"$23.comp","tempo":0.3}},{"command":"comp.settings","params":{"comp":"$348.comp","name":"Efeito · Explosão de tinta","duration":1.4,"width":1280,"height":720}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$348.palco","path":"effects/#1/boneco2/mostrar","value":true}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$348.palco","path":"effects/#1/boneco2/z","value":-5.4}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"Câmera","path":"transform/poi","value":[640.0,336.0,172.8]}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"Câmera","path":"transform/position","value":[1001.4940219570005,256.4061441875306,-176.29071916373738]}},{"command":"roblox.animacaoExemplo","params":{"comp":"$348.comp","boneco":1,"qual":"corte","rig":"R6","em":0.0}},{"command":"roblox.animacaoExemplo","params":{"comp":"$348.comp","boneco":2,"qual":"atingido","rig":"R6","em":0.2}},{"command":"layer.rename","params":{"comp":"$348.comp","layer":"$348.emissor","name":"Emissor · Explosão"}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$348.emissor","path":"effects/#1/emissao/atraso","value":0.2}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$348.emissor","path":"effects/#1/tamanho/inicio","value":7.4}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$348.emissor","path":"effects/#1/aparencia/zoffset","value":2.4}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$348.emissor","path":"effects/#1/cena/z","value":-5.4}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$348.emissor","path":"effects/#1/cena/y","value":0.5}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$348.emissor","path":"effects/#1/emissao/repetir","value":0}},{"command":"roblox.somarNaCena","params":{"comp":"$233.comp","cena":"$348.comp"}},{"command":"layer.rename","params":{"comp":"$348.comp","layer":"$363.emissor","name":"Emissor · Fitas"}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$363.emissor","path":"effects/#1/emissao/atraso","value":0.23}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$363.emissor","path":"effects/#1/emissao/emit","value":1}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$363.emissor","path":"effects/#1/tamanho/inicio","value":9.0}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$363.emissor","path":"effects/#1/tamanho/variacao","value":12}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$363.emissor","path":"effects/#1/rotacao/min","value":-180}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$363.emissor","path":"effects/#1/rotacao/max","value":180}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$363.emissor","path":"effects/#1/rotacao/speedMin","value":30}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$363.emissor","path":"effects/#1/rotacao/speedMax","value":90}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$363.emissor","path":"effects/#1/aparencia/zoffset","value":3.4}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$363.emissor","path":"effects/#1/cena/z","value":-5.4}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$363.emissor","path":"effects/#1/cena/y","value":0.5}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$363.emissor","path":"effects/#1/emissao/repetir","value":0}},{"command":"roblox.somarNaCena","params":{"comp":"$323.comp","cena":"$348.comp"}},{"command":"layer.rename","params":{"comp":"$348.comp","layer":"$377.emissor","name":"Emissor · Raios"}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$377.emissor","path":"effects/#1/emissao/atraso","value":0.25}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$377.emissor","path":"effects/#1/emissao/emit","value":2}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$377.emissor","path":"effects/#1/tamanho/inicio","value":7.6}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$377.emissor","path":"effects/#1/rotacao/min","value":-180}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$377.emissor","path":"effects/#1/rotacao/max","value":180}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$377.emissor","path":"effects/#1/aparencia/zoffset","value":3.0}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$377.emissor","path":"effects/#1/aparencia/brightness","value":1.2}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$377.emissor","path":"effects/#1/cena/z","value":-5.4}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$377.emissor","path":"effects/#1/cena/y","value":0.5}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$377.emissor","path":"effects/#1/emissao/repetir","value":0}},{"command":"roblox.novaTextura","params":{"forma":"fumaca","vida":0.8,"grade":4}},{"command":"comp.settings","params":{"comp":"$389.comp","name":"Textura · Fumaça"}},{"command":"prop.set","params":{"comp":"$389.comp","layer":"$389.layer","path":"effects/#1/semente","value":5}},{"command":"prop.set","params":{"comp":"$389.comp","layer":"$389.layer","path":"effects/#1/cor/corpo","value":"#2A0A2C"}},{"command":"prop.set","params":{"comp":"$389.comp","layer":"$389.layer","path":"effects/#1/cor/quente","value":"#A02A86"}},{"command":"roblox.somarNaCena","params":{"comp":"$389.comp","cena":"$348.comp"}},{"command":"layer.rename","params":{"comp":"$348.comp","layer":"$394.emissor","name":"Emissor · Fumaça"}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$394.emissor","path":"effects/#1/cena/z","value":-5.4}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$394.emissor","path":"effects/#1/cena/y","value":0.5}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$394.emissor","path":"effects/#1/emissao/repetir","value":0}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$394.emissor","path":"effects/#1/emissao/atraso","value":0.28}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$394.emissor","path":"effects/#1/emissao/emit","value":9}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$394.emissor","path":"effects/#1/emissao/vidaMin","value":0.5}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$394.emissor","path":"effects/#1/emissao/vidaMax","value":0.8}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$394.emissor","path":"effects/#1/movimento/speedMin","value":5}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$394.emissor","path":"effects/#1/movimento/speedMax","value":13}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$394.emissor","path":"effects/#1/movimento/spreadX","value":180}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$394.emissor","path":"effects/#1/movimento/spreadY","value":180}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$394.emissor","path":"effects/#1/movimento/drag","value":4}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$394.emissor","path":"effects/#1/movimento/acelY","value":4}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$394.emissor","path":"effects/#1/tamanho/curva","value":1}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$394.emissor","path":"effects/#1/tamanho/inicio","value":1.2}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$394.emissor","path":"effects/#1/tamanho/fim","value":2.6}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$394.emissor","path":"effects/#1/tamanho/variacao","value":30}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$394.emissor","path":"effects/#1/aparencia/transpInicio","value":0.1}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$394.emissor","path":"effects/#1/aparencia/transpMeio","value":0.3}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$394.emissor","path":"effects/#1/aparencia/transpFim","value":1}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$394.emissor","path":"effects/#1/rotacao/min","value":-180}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$394.emissor","path":"effects/#1/rotacao/max","value":180}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$394.emissor","path":"effects/#1/aparencia/zoffset","value":1.0}},{"command":"roblox.novoEmissor","params":{"cena":"$348.comp","nome":"Faíscas"}},{"command":"layer.rename","params":{"comp":"$348.comp","layer":"$419.emissor","name":"Emissor · Faíscas"}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$419.emissor","path":"effects/#1/textura/grade","value":0}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$419.emissor","path":"effects/#1/emissao/emit","value":60}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$419.emissor","path":"effects/#1/emissao/vidaMin","value":0.18}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$419.emissor","path":"effects/#1/emissao/vidaMax","value":0.5}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$419.emissor","path":"effects/#1/movimento/speedMin","value":24}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$419.emissor","path":"effects/#1/movimento/speedMax","value":90}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$419.emissor","path":"effects/#1/movimento/spreadX","value":180}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$419.emissor","path":"effects/#1/movimento/spreadY","value":180}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$419.emissor","path":"effects/#1/movimento/drag","value":6}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$419.emissor","path":"effects/#1/movimento/acelY","value":-30}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$419.emissor","path":"effects/#1/tamanho/curva","value":2}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$419.emissor","path":"effects/#1/tamanho/inicio","value":0.22}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$419.emissor","path":"effects/#1/tamanho/variacao","value":60}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$419.emissor","path":"effects/#1/tamanho/squashInicio","value":-3}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$419.emissor","path":"effects/#1/aparencia/orientacao","value":2}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$419.emissor","path":"effects/#1/aparencia/corInicio","value":"#FFFFFF"}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$419.emissor","path":"effects/#1/aparencia/corMeio","value":"#FF1F8F"}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$419.emissor","path":"effects/#1/aparencia/corFim","value":"#7A0BD6"}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$419.emissor","path":"effects/#1/aparencia/brightness","value":3}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$419.emissor","path":"effects/#1/aparencia/lightEmission","value":0.65}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$419.emissor","path":"effects/#1/emissao/repetir","value":0}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$419.emissor","path":"effects/#1/emissao/atraso","value":0.2}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$419.emissor","path":"effects/#1/cena/z","value":-5.4}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$419.emissor","path":"effects/#1/cena/y","value":0.5}},{"command":"prop.set","params":{"comp":"$348.comp","layer":"$419.emissor","path":"effects/#1/aparencia/zoffset","value":3.0}},{"command":"prop.setExpression","params":{"comp":"$348.comp","layer":"Câmera","path":"transform/position","expression":"// tremor do golpe: some em ~0,3 s\nvar t = time - 0.2;\nvar f = t < 0 ? 0 : 11 * Math.exp(-t * 13);\n[value[0] + f * Math.sin(t * 97 + 1.3), value[1] + f * Math.sin(t * 121), value[2]]"}},{"command":"roblox.ordenar","params":{"comp":"$348.comp"}},{"command":"essential.addProperty","params":{"comp":"$348.comp","layer":"$348.emissor","path":"effects/#1/tamanho/inicio","name":"Explosão: Tamanho (studs)"}},{"command":"essential.addProperty","params":{"comp":"$348.comp","layer":"$348.emissor","path":"effects/#1/aparencia/brightness","name":"Explosão: Brilho"}},{"command":"layer.select","params":{"layers":["$348.emissor"]}},{"command":"time.set","params":{"time":0.3}},{"command":"layer.newAdjustment","params":{"comp":"$348.comp","name":"Tela · Mundo escuro"}},{"command":"layer.arrange","params":{"comp":"$348.comp","layers":["$452.layer"],"to":"above","above":"$348.palco"}},{"command":"effect.apply","params":{"comp":"$348.comp","layers":["$452.layer"],"effect":"ec.color.exposure"}},{"command":"prop.addKey","params":{"comp":"$348.comp","layer":"$452.layer","path":"effects/#1/master/exposure","time":0.16,"value":0.0,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$348.comp","layer":"$452.layer","path":"effects/#1/master/exposure","time":0.2,"value":-1.8125,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$348.comp","layer":"$452.layer","path":"effects/#1/master/exposure","time":0.5,"value":-1.8125,"snapToFrame":false}},{"command":"prop.addKey","params":{"comp":"$348.comp","layer":"$452.layer","path":"effects/#1/master/exposure","time":0.75,"value":0.0,"snapToFrame":false}}]
 \ No newline at end of file
 diff --git a/crates/engine/src/menus.rs b/crates/engine/src/menus.rs
-index cbf86d711..23d1d58b8 100644
+index cbf86d711..e10fc7924 100644
 --- a/crates/engine/src/menus.rs
 +++ b/crates/engine/src/menus.rs
-@@ -1256,8 +1256,67 @@ View
+@@ -1256,8 +1256,68 @@ View
    ---
    Go to Time... | time.set
    Enter Full Screen | view.fullScreen
@@ -9694,6 +10172,7 @@ index cbf86d711..23d1d58b8 100644
 +  Impact Frames no Golpe | roblox.impactFrames
 +  ---
 +  Testar Esta Textura como Partícula | roblox.testarTextura
++  Ver 2D e 3D Lado a Lado | roblox.dividir
 +  Somar Esta Textura à Cena | roblox.somarNaCena
 +  Conferir a Textura | roblox.conferir
 +  ---
@@ -9707,7 +10186,7 @@ index cbf86d711..23d1d58b8 100644
      Default | window.workspace {"name":"Default"} | Shift+F10
      Review | window.workspace {"name":"Review"}
      Learn | window.workspace {"name":"Learn"}
-@@ -1298,6 +1357,7 @@ Window
+@@ -1298,6 +1358,7 @@ Window
    Metadata | window.panel {"panel":"metadata"}
    Motion Sketch | window.panel {"panel":"motionSketch"}
    Paint | window.panel {"panel":"paint"} | Cmd+8
@@ -9732,6 +10211,49 @@ index ba958daf0..690b97aee 100644
      // The live bar is one of the two.
      assert!(top_level().len() == mac.len() || top_level().len() == other.len());
  }
+diff --git a/crates/engine/src/session/render.rs b/crates/engine/src/session/render.rs
+index 456d18fd8..d4ee2e019 100644
+--- a/crates/engine/src/session/render.rs
++++ b/crates/engine/src/session/render.rs
+@@ -7,6 +7,12 @@ use super::{EngineError, Image, ItemId, RenderOpts, Renderer, Result, Session, T
+ impl Session {
+     /// Render a comp frame with the session's footage + expression hosts.
+     pub fn render(&self, comp: ItemId, t: Tick, opts: RenderOpts) -> Image {
++        // Uma vista livre vale também para os efeitos de uma cena de VFX.
++        if let Some(p) = commands::roblox::pela_vista(&self.project, comp, t, &opts) {
++            let mut r = Renderer::new(&p, self.footage.as_ref(), self.render_opts(opts));
++            (r.expr, r.cache, r.accel) = (self.expr.as_deref(), Some(self.layer_cache.as_ref()), self.accel.as_deref());
++            return r.comp_frame(comp, t);
++        }
+         self.renderer(opts).comp_frame(comp, t)
+     }
+ 
+diff --git a/crates/engine/src/settings/prefs/dialog.rs b/crates/engine/src/settings/prefs/dialog.rs
+index 946aca19c..6df580064 100644
+--- a/crates/engine/src/settings/prefs/dialog.rs
++++ b/crates/engine/src/settings/prefs/dialog.rs
+@@ -94,6 +94,7 @@ pub fn pages() -> Vec<Page> {
+                 Section("Options"),
+                 s("general.showToolTips", "Show Tool Tips", B, true),
+                 s("general.viewerWheelScrubbing", "Scrub Composition Frames with Mouse Wheel", B, true),
++                s("general.blenderNavigation", "Blender Navigation in VFX Roblox Scenes", B, true),
+                 s("general.createLayersAtCompStart", "Create Layers at Composition Start Time", B, true),
+                 s("general.fitNewLayersToWorkArea", "Fit New Layers to Work Area", B, true),
+                 s("general.switchesAffectNestedComps", "Switches Affect Nested Comps", B, true),
+diff --git a/crates/engine/src/settings/prefs/sections.rs b/crates/engine/src/settings/prefs/sections.rs
+index 2a89e3d9c..9e1cadad3 100644
+--- a/crates/engine/src/settings/prefs/sections.rs
++++ b/crates/engine/src/settings/prefs/sections.rs
+@@ -34,6 +34,9 @@ page!(General {
+     /// Step frames with an unmodified mouse wheel over the Composition viewer.
+     /// Off: the wheel zooms, which is what current After Effects does.
+     viewer_wheel_scrubbing: bool = false,
++    /// Blender-style navigation in VFX Roblox scenes: middle-drag orbits a free view, Shift+middle
++    /// pans, Ctrl+middle and the wheel move closer. Other compositions keep After Effects' middle pan.
++    blender_navigation: bool = true,
+     /// Create New Layers at Composition Start Time (off: at the current time).
+     create_layers_at_comp_start: bool = true,
+     /// Fit New Layers to Work Area: new text, solid, shape, null and adjustment layers span the
 diff --git a/crates/engine/src/tests/anim_presets.rs b/crates/engine/src/tests/anim_presets.rs
 index 4d8b79e3f..18a6c0205 100644
 --- a/crates/engine/src/tests/anim_presets.rs
@@ -10018,8 +10540,88 @@ index 3131b0701..4bc5a8ecd 100644
              home_thumb_saved: None,
              window_title: String::new(),
              template_thumbs: Default::default(),
+diff --git a/crates/ui-egui/src/app/viewer_frames.rs b/crates/ui-egui/src/app/viewer_frames.rs
+index 69f10304e..631bcde6c 100644
+--- a/crates/ui-egui/src/app/viewer_frames.rs
++++ b/crates/ui-egui/src/app/viewer_frames.rs
+@@ -133,6 +133,9 @@ impl EffectcraftApp {
+         let res = self.viewer_res();
+         let full = res.scale(zoom, ppp);
+         let viewer = &self.ui.viewer;
++        if let Some(k) = viewer.nav_scale {
++            return (full * k).max(0.05).min(full);
++        }
+         let editing = viewer.interacting || viewer.property_interacting;
+         if res.is_auto() && self.session.active_comp_id().is_some_and(|comp| self.cpu_preview(comp, full)) {
+             if viewer.cpu_preview == craft_preview_policy::Mode::Accuracy {
+@@ -233,7 +236,9 @@ impl EffectcraftApp {
+         if got.as_ref().is_none_or(|(k, _)| *k != key)
+             && let Some(c) = self.session.project.comp(comp)
+         {
+-            self.frames.request_pane(&self.render_source(), key, comp, c.frame_rate.tick_of(frame), opts, pos);
++            let (mut source, t) = (self.render_source(), c.frame_rate.tick_of(frame));
++            pela_vista(&mut source, comp, t, &opts);
++            self.frames.request_pane(&source, key, comp, t, opts, pos);
+         }
+         (key, got)
+     }
+@@ -387,10 +392,19 @@ impl EffectcraftApp {
+         if cfg!(not(target_arch = "wasm32")) {
+             source.gpu_display = opts.backend == effectcraft_engine::render::Backend::Gpu;
+         }
++        pela_vista(&mut source, comp, t, &opts);
+         request(&self.frames, &source, key, comp, t, opts);
+     }
+ }
+ 
++/// Numa cena de VFX, a vista livre vale também para os efeitos (ver `roblox::pela_vista`). O quadro
++/// não vai para o cache em disco, que reconhece quadros pelo projeto de verdade.
++fn pela_vista(source: &mut frames::RenderSource, comp: ItemId, t: Tick, opts: &RenderOpts) {
++    if let Some(p) = effectcraft_engine::commands::roblox::pela_vista(&source.project, comp, t, opts) {
++        (source.project, source.disk) = (p, None);
++    }
++}
++
+ /// Hash a 3D view camera (its view matrix, zoom and projection) into `h`, for frame keys.
+ /// The `view` of a frame key rendered through the 3D view camera `view` (0: through the comp's
+ /// own camera). The viewer's own key carries the same hash while no region is shown
+diff --git a/crates/ui-egui/src/control.rs b/crates/ui-egui/src/control.rs
+index f8db8c2cc..7dd95a12c 100644
+--- a/crates/ui-egui/src/control.rs
++++ b/crates/ui-egui/src/control.rs
+@@ -646,7 +646,7 @@ fn click_or_move(app: &mut EffectcraftApp, method: &str, p: &Value) -> Outcome {
+     Outcome::AfterInput
+ }
+ 
+-/// Queues a primary-button drag from `from` to `to` over `steps` interpolated moves (default
++/// Queues a drag (`button`: `left`, the default, `middle` or `right`) from `from` to `to` over `steps` interpolated moves (default
+ /// 12, at least 2, at most 2048), with the request's modifiers. Both endpoints are resolved
+ /// first (an unseen element returns [`Outcome::Retry`]) and the event count is checked against
+ /// the 4096-event queue limit. Replies [`Outcome::AfterInput`].
+@@ -668,14 +668,19 @@ fn drag(app: &mut EffectcraftApp, p: &Value) -> Outcome {
+         return err("synthetic input queue is full");
+     }
+     let m = modifiers(p);
++    let button = match p.get("button").and_then(Value::as_str) {
++        Some("right") => egui::PointerButton::Secondary,
++        Some("middle") => egui::PointerButton::Middle,
++        _ => egui::PointerButton::Primary,
++    };
+     app.synthetic.push(egui::Event::ModifiersChanged(m));
+     app.synthetic.push(egui::Event::PointerMoved(a));
+-    app.synthetic.push(egui::Event::PointerButton { pos: a, button: egui::PointerButton::Primary, pressed: true, modifiers: m });
++    app.synthetic.push(egui::Event::PointerButton { pos: a, button, pressed: true, modifiers: m });
+     for i in 1..=steps {
+         let f = i as f32 / steps as f32;
+         app.synthetic.push(egui::Event::PointerMoved(a + (b - a) * f));
+     }
+-    app.synthetic.push(egui::Event::PointerButton { pos: b, button: egui::PointerButton::Primary, pressed: false, modifiers: m });
++    app.synthetic.push(egui::Event::PointerButton { pos: b, button, pressed: false, modifiers: m });
+     app.synthetic.push(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+     Outcome::AfterInput
+ }
 diff --git a/crates/ui-egui/src/dock.rs b/crates/ui-egui/src/dock.rs
-index dfc08ca3c..bf7a1e1b9 100644
+index dfc08ca3c..20e7485d5 100644
 --- a/crates/ui-egui/src/dock.rs
 +++ b/crates/ui-egui/src/dock.rs
 @@ -55,10 +55,12 @@ pub enum PanelKind {
@@ -10074,6 +10676,72 @@ index dfc08ca3c..bf7a1e1b9 100644
          "Animation" => vsplit(
              Ratio(0.55),
              hsplit(
+@@ -370,6 +382,7 @@ fn workspace_root(name: &str) -> Node<PanelKind> {
+                             ContentAwareFill,
+                             CreateNullsFromPaths,
+                             VrCompEditor,
++                            VfxRoblox,
+                         ],
+                     ),
+                 ),
+diff --git a/crates/ui-egui/src/frames.rs b/crates/ui-egui/src/frames.rs
+index 5019b5315..487a0d326 100644
+--- a/crates/ui-egui/src/frames.rs
++++ b/crates/ui-egui/src/frames.rs
+@@ -312,6 +312,11 @@ impl DiskSince {
+     }
+ }
+ 
++/// Vagas de quadro das telas ao lado: as quatro posições do layout de vistas e a metade presa.
++const PANES: usize = 5;
++/// A vaga da metade presa numa cena de VFX dividida em 2D e 3D.
++pub(crate) const PANE_PRESA: usize = 4;
++
+ struct Cache {
+     series: craft_preview_policy::snapshot::Snapshot<FrameKey, i64>,
+     map: HashMap<FrameKey, Cached>,
+@@ -330,10 +335,10 @@ struct Cache {
+     scale: Option<u32>,
+     /// The frame each side pane of the view layout asked for last (by layout position), until the
+     /// pane has drawn it.
+-    panes: [Option<FrameKey>; 4],
++    panes: [Option<FrameKey>; PANES],
+     /// For each position, the newest earlier revision of that frame that has landed: the pane
+     /// shows it while the frame it asked for renders (a drag in the active pane).
+-    landed: [Option<FrameKey>; 4],
++    landed: [Option<FrameKey>; PANES],
+ }
+ 
+ impl Cache {
+@@ -971,8 +976,8 @@ impl Frames {
+             gpu_adjusted: None,
+             playhead: None,
+             scale: None,
+-            panes: [None; 4],
+-            landed: [None; 4],
++            panes: [None; PANES],
++            landed: [None; PANES],
+         }));
+         let memory: Arc<dyn effectcraft_engine::render::memory::MemoryHolder> = Arc::new(PreviewMemory(cache.clone()));
+         effectcraft_engine::render::memory::Accountant::global().register(&memory);
+@@ -1669,7 +1674,7 @@ impl Frames {
+             c.series.clear();
+             c.map.clear();
+             c.order.clear();
+-            (c.panes, c.landed) = ([None; 4], [None; 4]);
++            (c.panes, c.landed) = ([None; PANES], [None; PANES]);
+             c.bytes = 0;
+             c.gpu_bytes = 0;
+             c.gpu_budget = GPU_BUDGET;
+@@ -1793,7 +1798,7 @@ impl Frames {
+     /// ([`Frames::retain_panes`]).
+     pub fn request_pane(&self, src: &RenderSource, key: FrameKey, comp: ItemId, t: Tick, opts: RenderOpts, pos: usize) {
+         let Ok(pos) = u8::try_from(pos) else { return };
+-        if usize::from(pos) >= 4 {
++        if usize::from(pos) >= PANES {
+             return;
+         }
+         let src = RenderSource { disk: None, ..src.clone() };
 diff --git a/crates/ui-egui/src/header.rs b/crates/ui-egui/src/header.rs
 index a085dd150..06f4927a7 100644
 --- a/crates/ui-egui/src/header.rs
@@ -10087,8 +10755,287 @@ index a085dd150..06f4927a7 100644
      for name in shown {
          let g = p.layout_no_wrap(crate::i18n::command_label("window.workspace", name).to_string(), Tokens::ui(12.0), t.text);
          let w = g.size().x + 16.0;
+diff --git a/crates/ui-egui/src/i18n.rs b/crates/ui-egui/src/i18n.rs
+index 73a14a0be..23add4c40 100644
+--- a/crates/ui-egui/src/i18n.rs
++++ b/crates/ui-egui/src/i18n.rs
+@@ -9178,11 +9178,12 @@ mod tests {
+ 
+     /// The dock's tab titles are `PanelKind::title()`; the panels the Window menu lists are drawn in
+     /// the interface language through their `(window.panel, title)` rows. `History` and `ScriptUI
+-    /// Panel` are in no menu and keep their English names, which is what this pins.
++    /// Panel` are in no menu and keep their English names, and `VFX Roblox` is a name of its own:
++    /// that is what this pins.
+     #[test]
+     fn the_dock_draws_every_panel_it_can_in_the_interface_language() {
+         use crate::dock::PanelKind;
+-        const WITHOUT_A_ROW: &[&str] = &["History", "ScriptUI Panel"];
++        const WITHOUT_A_ROW: &[&str] = &["History", "ScriptUI Panel", "VFX Roblox"];
+         for (name, catalog, code) in [("ja", JAPANESE, "ja"), ("zh-hans", SIMPLIFIED_CHINESE, "zh-hans"), ("zh-hant", TRADITIONAL_CHINESE, "zh-hant")] {
+             ui::set_current(code);
+             for p in PanelKind::ALL {
+diff --git a/crates/ui-egui/src/i18n/ui.rs b/crates/ui-egui/src/i18n/ui.rs
+index 5fa9602ee..00973bd95 100644
+--- a/crates/ui-egui/src/i18n/ui.rs
++++ b/crates/ui-egui/src/i18n/ui.rs
+@@ -6235,6 +6235,255 @@ const PORTUGUESE: &[(&str, &str)] = &[
+     ("Outline scroll bar", "Barra de rolagem da estrutura"),
+     ("Time scroll bar", "Barra de rolagem do tempo"),
+     ("Layers scroll bar", "Barra de rolagem das camadas"),
++    ("(no composition)", "(nenhuma composição)"),
++    ("* Animation Presets", "* Predefinições de animação"),
++    ("3D Renderer", "Renderizador 3D"),
++    ("3D View", "Vista 3D"),
++    ("A/V Features", "Recursos de A/V"),
++    ("Action", "Ação"),
++    ("Active Camera ({})", "Câmera ativa ({})"),
++    ("Add Marker", "Adicionar marcador"),
++    ("Add Point", "Adicionar ponto"),
++    ("Add Property to Essential Graphics", "Adicionar propriedade aos Gráficos essenciais"),
++    ("Add Vertex Tool", "Ferramenta Adicionar vértice"),
++    ("Add to Render Queue", "Adicionar à fila de renderização"),
++    ("Adjust Exposure", "Ajustar exposição"),
++    ("Adjustment Layer", "Camada de ajuste"),
++    ("Advanced", "Avançado"),
++    ("All", "Tudo"),
++    ("All Transform Properties", "Todas as propriedades de transformação"),
++    ("All layers", "Todas as camadas"),
++    ("Amount (%)", "Quantidade (%)"),
++    ("Anchor Point", "Ponto de ancoragem"),
++    ("Animate text", "Animar texto"),
++    ("Animate:", "Animar:"),
++    ("Apply", "Aplicar"),
++    ("Apply To:", "Aplicar a:"),
++    ("Auto Bezier", "Bézier automático"),
++    ("Available", "Disponível"),
++    ("Background Color", "Cor do plano de fundo"),
++    ("Basic", "Básico"),
++    ("Bitrate (kbps)", "Taxa de bits (kbps)"),
++    ("Black", "Preto"),
++    ("Blend Mode", "Modo de mesclagem"),
++    ("Bottom", "Inferior"),
++    ("Bring Layer Forward", "Avançar camada"),
++    ("Bring Layer to Front", "Trazer camada para a frente"),
++    ("Brush Tool", "Ferramenta Pincel"),
++    ("Cache Before Playback", "Guardar em cache antes de reproduzir"),
++    ("Category", "Categoria"),
++    ("Center In View", "Centralizar na exibição"),
++    ("Check for Updates", "Procurar atualizações"),
++    ("Clip", "Clipe"),
++    ("Clone Stamp Tool", "Ferramenta Carimbo"),
++    ("Color (#rrggbb)", "Cor (#rrggbb)"),
++    ("Comment", "Comentário"),
++    ("Composition Settings", "Configurações da composição"),
++    ("Continuous Bezier", "Bézier contínuo"),
++    ("Convert Vertex Tool", "Ferramenta Converter vértice"),
++    ("Convert selected keyframes to Auto Bezier", "Converter os quadros-chave selecionados em Bézier automático"),
++    ("Convert selected keyframes to Hold", "Converter os quadros-chave selecionados em Retenção"),
++    ("Convert selected keyframes to Linear", "Converter os quadros-chave selecionados em Linear"),
++    ("Create", "Criar"),
++    ("Create Camera", "Criar câmera"),
++    ("Create a new Composition", "Criar uma nova composição"),
++    ("Create a new Folder", "Criar uma nova pasta"),
++    ("Current Frame", "Quadro atual"),
++    ("Current time", "Tempo atual"),
++    ("Custom Resolution", "Resolução personalizada"),
++    ("Data", "Dados"),
++    ("Delay (s)", "Atraso (s)"),
++    ("Delete Preset", "Excluir predefinição"),
++    ("Delete Vertex Tool", "Ferramenta Excluir vértice"),
++    ("Depth", "Profundidade"),
++    ("Description", "Descrição"),
++    ("Display name", "Nome exibido"),
++    ("Dolly Towards Cursor Tool", "Ferramenta Aproximar do cursor"),
++    ("Drop file to import", "Solte o arquivo para importar"),
++    ("Drop {} files to import", "Solte {} arquivos para importar"),
++    ("Duration", "Duração"),
++    ("Duration (s)", "Duração (s)"),
++    ("Duration (seconds)", "Duração (segundos)"),
++    ("Easy Ease (F9)", "Atenuação (F9)"),
++    ("Easy Ease In (Shift+F9)", "Atenuar entrada (Shift+F9)"),
++    ("Easy Ease Out (Ctrl+Shift+F9)", "Atenuar saída (Ctrl+Shift+F9)"),
++    ("Edit Speed Graph", "Editar gráfico de velocidade"),
++    ("Edit Value Graph", "Editar gráfico de valor"),
++    ("Edit Workspaces", "Editar áreas de trabalho"),
++    ("Effect Controls", "Controles de efeito"),
++    ("EffectCraft on getartcraft.com", "EffectCraft em getartcraft.com"),
++    ("Effects & Presets", "Efeitos e predefinições"),
++    ("Ellipse", "Elipse"),
++    ("Ellipse Tool", "Ferramenta Elipse"),
++    ("Enable Time Remapping", "Ativar remapeamento de tempo"),
++    ("Entire Duration", "Duração inteira"),
++    ("Eraser Tool", "Ferramenta Borracha"),
++    ("Essential Graphics", "Gráficos essenciais"),
++    ("Fast Previews", "Visualizações rápidas"),
++    ("File", "Arquivo"),
++    ("File Path", "Caminho do arquivo"),
++    ("Filter by footage status", "Filtrar pelo estado da mídia"),
++    ("First Frame", "Primeiro quadro"),
++    ("Fit all graphs to view", "Ajustar todos os gráficos à exibição"),
++    ("Fit selection to view", "Ajustar a seleção à exibição"),
++    ("Fit to Comp", "Ajustar à composição"),
++    ("Flip Horizontal", "Inverter horizontalmente"),
++    ("Flip Vertical", "Inverter verticalmente"),
++    ("Format", "Formato"),
++    ("Frame Rate", "Taxa de quadros"),
++    ("Frame Rate presets", "Predefinições de taxa de quadros"),
++    ("Frame rate", "Taxa de quadros"),
++    ("Frame rate (fps)", "Taxa de quadros (fps)"),
++    ("Frames", "Quadros"),
++    ("Frames per second", "Quadros por segundo"),
++    ("Freeze Frame", "Congelar quadro"),
++    ("Go to Time", "Ir para o tempo"),
++    ("Hand Tool", "Ferramenta Mão"),
++    ("Hands-on tutorials that run inside EffectCraft. Do each step yourself, or press Show me.", "Aulas práticas dentro do app. Faça cada passo você mesmo, ou aperte Mostre-me."),
++    ("Height", "Altura"),
++    ("Horizontal Type Tool", "Ferramenta Texto horizontal"),
++    ("Horizontal ruler", "Régua horizontal"),
++    ("Interpret Footage", "Interpretar mídia"),
++    ("Invert", "Inverter"),
++    ("Keys", "Chaves"),
++    ("Last Frame", "Último quadro"),
++    ("Layer Controls", "Controles de camada"),
++    ("Layer Name", "Nome da camada"),
++    ("Layer Transform", "Transformação da camada"),
++    ("Line Spacing", "Espaço entre linhas"),
++    ("Lock Aspect Ratio", "Travar proporção"),
++    ("Loop", "Repetir"),
++    ("Loop (times)", "Repetir (vezes)"),
++    ("Luminance", "Luminância"),
++    ("Mask Feather Tool", "Ferramenta Difusão da máscara"),
++    ("Mask Interpolation", "Interpolação de máscara"),
++    ("Mask Shape", "Forma da máscara"),
++    ("Media Browser", "Navegador de mídia"),
++    ("Media Duration", "Duração da mídia"),
++    ("Missing", "Ausente"),
++    ("Mode", "Modo"),
++    ("Modes", "Modos"),
++    ("Motion Sketch", "Esboço de movimento"),
++    ("Move X", "Mover X"),
++    ("Move Y", "Mover Y"),
++    ("Multiple Compositions", "Várias composições"),
++    ("New Composition From Footage", "Nova composição a partir de mídia"),
++    ("New Composition from Selection", "Nova composição a partir da seleção"),
++    ("New Mask", "Nova máscara"),
++    ("New Placeholder", "Novo espaço reservado"),
++    ("New Workspace", "Nova área de trabalho"),
++    ("Next Frame", "Próximo quadro"),
++    ("No effects. Drag one from Effects & Presets.", "Sem efeitos. Arraste um de Efeitos e predefinições."),
++    ("Null Object", "Objeto nulo"),
++    ("Null Settings", "Configurações do nulo"),
++    ("Open", "Abrir"),
++    ("Open in Essential Graphics", "Abrir em Gráficos essenciais"),
++    ("Orbit Around Cursor Tool", "Ferramenta Orbitar em volta do cursor"),
++    ("Orientation", "Orientação"),
++    ("Original color: click to go back to it", "Cor original: clique para voltar a ela"),
++    ("Out", "Saída"),
++    ("Output color space", "Espaço de cores de saída"),
++    ("Output file: {}", "Arquivo de saída: {}"),
++    ("Overlap", "Sobreposição"),
++    ("Overlays", "Sobreposições"),
++    ("Page", "Página"),
++    ("Pan Behind (Anchor Point) Tool", "Ferramenta Panorâmica atrás (Ponto de ancoragem)"),
++    ("Pan Under Cursor Tool", "Ferramenta Panorâmica sob o cursor"),
++    ("Parent & Link", "Pai e vínculo"),
++    ("Pen Tool", "Ferramenta Caneta"),
++    ("Pixel Aspect Ratio", "Proporção de pixels"),
++    ("Play From", "Reproduzir de"),
++    ("Play/Stop", "Reproduzir/Parar"),
++    ("Polygon Tool", "Ferramenta Polígono"),
++    ("Position (pixels)", "Posição (pixels)"),
++    ("Pre-render", "Pré-renderizar"),
++    ("Precomps", "Pré-composições"),
++    ("Preset Name", "Nome da predefinição"),
++    ("Preview", "Visualização"),
++    ("Previous Frame", "Quadro anterior"),
++    ("Project Settings", "Configurações do projeto"),
++    ("Project color depth: {}", "Profundidade de cor do projeto: {}"),
++    ("Property: {}", "Propriedade: {}"),
++    ("Puppet Position Pin Tool", "Ferramenta Pino de posição da marionete"),
++    ("Range", "Intervalo"),
++    ("Recently Used", "Usados recentemente"),
++    ("Rectangle", "Retângulo"),
++    ("Rectangle Tool", "Ferramenta Retângulo"),
++    ("Remove All", "Remover tudo"),
++    ("Remove Point", "Remover ponto"),
++    ("Remove from Favorites", "Remover dos favoritos"),
++    ("Rename to", "Renomear para"),
++    ("Render", "Renderizar"),
++    ("Render Queue", "Fila de renderização"),
++    ("Reset Transform", "Redefinir transformação"),
++    ("Resolution", "Resolução"),
++    ("Resolution/Down Sample Factor", "Resolução/Fator de redução"),
++    ("Rotation (degrees)", "Rotação (graus)"),
++    ("Rotation Tool", "Ferramenta Rotação"),
++    ("Roto Brush Tool", "Ferramenta Pincel de rotoscopia"),
++    ("Rounded Rectangle Tool", "Ferramenta Retângulo arredondado"),
++    ("Save Current as Template…", "Salvar atual como modelo…"),
++    ("Save as Template", "Salvar como modelo"),
++    ("Scale X (%)", "Escala X (%)"),
++    ("Scale Y (%)", "Escala Y (%)"),
++    ("Search", "Pesquisar"),
++    ("Search effects and presets", "Pesquisar efeitos e predefinições"),
++    ("Search project", "Pesquisar no projeto"),
++    ("Select a layer to apply to", "Selecione uma camada para aplicar"),
++    ("Select an item to see its details", "Selecione um item para ver os detalhes"),
++    ("Selection Tool", "Ferramenta Seleção"),
++    ("Send Layer Backward", "Recuar camada"),
++    ("Send Layer to Back", "Enviar camada para trás"),
++    ("Separate Dimensions", "Separar dimensões"),
++    ("Sequence Layers", "Sequenciar camadas"),
++    ("Shape", "Forma"),
++    ("Shape Layer", "Camada de forma"),
++    ("Shortcut", "Atalho"),
++    ("Show All", "Mostrar tudo"),
++    ("Show Animation Presets", "Mostrar predefinições de animação"),
++    ("Show Mesh", "Mostrar malha"),
++    ("Show mesh", "Mostrar malha"),
++    ("Shutter Angle", "Ângulo do obturador"),
++    ("Shutter Phase", "Fase do obturador"),
++    ("Single Composition", "Composição única"),
++    ("Smoothing", "Suavização"),
++    ("Snapshot taken", "Instantâneo tirado"),
++    ("Solid Settings", "Configurações do sólido"),
++    ("Sort by {}", "Ordenar por {}"),
++    ("Source", "Origem"),
++    ("Source Name", "Nome da origem"),
++    ("Speed (%)", "Velocidade (%)"),
++    ("Split Layer", "Dividir camada"),
++    ("Split Layers", "Dividir camadas"),
++    ("Square Pixels", "Pixels quadrados"),
++    ("Star Tool", "Ferramenta Estrela"),
++    ("Start", "Começar"),
++    ("Resume", "Continuar"),
++    ("Start (s)", "Início (s)"),
++    ("Start Timecode", "Código de tempo inicial"),
++    ("Start from a ready-made project. Opening a template makes an untitled copy.", "Comece de um projeto pronto. Abrir um modelo cria uma cópia sem título."),
++    ("Stroke Width", "Largura do traçado"),
++    ("Switches", "Opções"),
++    ("Text Animation", "Animação de texto"),
++    ("Time-Reverse Layer", "Inverter camada no tempo"),
++    ("Timecode", "Código de tempo"),
++    ("Top", "Superior"),
++    ("Track Camera", "Rastrear câmera"),
++    ("Track Matte", "Fosco controlado"),
++    ("Track Motion", "Rastrear movimento"),
++    ("Transition", "Transição"),
++    ("User Presets", "Predefinições do usuário"),
++    ("Vertical Type Tool", "Ferramenta Texto vertical"),
++    ("Vertical ruler", "Régua vertical"),
++    ("Viewer controls", "Controles do visualizador"),
++    ("Waveform", "Forma de onda"),
++    ("White", "Branco"),
++    ("Width", "Largura"),
++    ("Work Area", "Área de trabalho"),
++    ("Workspace", "Área de trabalho"),
++    ("Zoom Tool", "Ferramenta Zoom"),
++    ("per second", "por segundo"),
++    ("steps", "passos"),
+ ];
+ 
+ /// Polish (pl): original translations covering every row in the Chinese panel catalogs.
 diff --git a/crates/ui-egui/src/lib.rs b/crates/ui-egui/src/lib.rs
-index 4bd0fb519..00f25f6a4 100644
+index 4bd0fb519..078b818a3 100644
 --- a/crates/ui-egui/src/lib.rs
 +++ b/crates/ui-egui/src/lib.rs
 @@ -582,6 +582,8 @@ pub struct EffectcraftApp {
@@ -10100,15 +11047,6 @@ index 4bd0fb519..00f25f6a4 100644
      /// The (project path, saved revision) whose thumbnail was stored last.
      pub(crate) home_thumb_saved: Option<(String, u64)>,
      /// The window title last sent (project name, `*` while modified).
-@@ -593,7 +595,7 @@ pub struct EffectcraftApp {
- }
- 
- /// The saved workspaces in the settings store ([`effectcraft_engine::config::ConfigStore`]).
--pub const WORKSPACES_FILE: &str = "workspaces.json";
-+pub const WORKSPACES_FILE: &str = "workspaces-vfx.json";
- 
- /// Non-blocking file dialogs ([`Hooks::file_dialog_async`]) that are up. While one is, the dock
- /// area blocks floating panels' OS windows, as it does for a modal dialog; otherwise craft-ui
 diff --git a/crates/ui-egui/src/menus/frontend.rs b/crates/ui-egui/src/menus/frontend.rs
 index 464734aca..2965648a8 100644
 --- a/crates/ui-egui/src/menus/frontend.rs
@@ -10197,6 +11135,83 @@ index 3d136f724..088d76bec 100644
      app.dialog_state.palette_focus_on_open = focus_on_open;
      app.dialog_state.palette_sel = if q == app.dialog_state.palette_query { sel } else { 0 };
      app.dialog_state.palette_query = q;
+diff --git a/crates/ui-egui/src/panels/home.rs b/crates/ui-egui/src/panels/home.rs
+index 0cc86b6fa..716e17276 100644
+--- a/crates/ui-egui/src/panels/home.rs
++++ b/crates/ui-egui/src/panels/home.rs
+@@ -349,13 +349,14 @@ fn home_page(
+     y += 36.0;
+     // Quick start.
+     let tiles = [
++        ("VFX Roblox", "vfxRoblox", Icon::Fx),
+         ("New Composition", "app.newComp", Icon::NewComp),
+         ("Open Demo Project", "file.openDemoProject", Icon::Play),
+         ("Import Footage…", "file.import", Icon::Footage),
+         ("New from Template", "templates", Icon::Grid),
+     ];
+     let gap = 12.0;
+-    let tw = ((w - gap * 3.0) / 4.0).clamp(120.0, 220.0);
++    let tw = ((w - gap * 4.0) / 5.0).clamp(120.0, 252.0);
+     for (k, (label, id, icon)) in tiles.into_iter().enumerate() {
+         let r = Rect::from_min_size(pos2(x0 + k as f32 * (tw + gap), y), vec2(tw, 64.0));
+         let resp = ui.interact(r, egui::Id::unique(("home-tile", id)), Sense::click());
+@@ -367,7 +368,10 @@ fn home_page(
+         p.with_clip_rect(r.shrink(2.0)).text(pos2(ir.max.x + 12.0, r.center().y), Align2::LEFT_CENTER, tr(label), Tokens::medium(12.5), t.text);
+         app.auto.add(&format!("home.{id}"), r, label);
+         if resp.clicked() {
+-            if id == "templates" {
++            if id == "vfxRoblox" {
++                app.ui.start_screen = false;
++                app.set_workspace("VFX Roblox");
++            } else if id == "templates" {
+                 app.ui.home_templates = true;
+                 app.ui.home_learn = false;
+             } else {
+@@ -617,7 +621,8 @@ mod tests {
+         let frame = |app: &mut EffectcraftApp| {
+             ctx.run_ui(Default::default(), |ui| {
+                 app.auto.begin_frame();
+-                show(app, ui, Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 800.0)));
++                // Alta o bastante para todas as aulas caberem sem rolar.
++                show(app, ui, Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 2400.0)));
+                 crate::panels::learn::coach(app, ui.ctx());
+             })
+             .textures_delta
+diff --git a/crates/ui-egui/src/panels/learn.rs b/crates/ui-egui/src/panels/learn.rs
+index fcb98cce1..7f2dc1b6e 100644
+--- a/crates/ui-egui/src/panels/learn.rs
++++ b/crates/ui-egui/src/panels/learn.rs
+@@ -50,7 +50,7 @@ pub fn home_tab(app: &mut EffectcraftApp, ui: &mut egui::Ui, area: Rect) {
+         p.galley(pos2(tx, r.min.y + 84.0), g, t.text_faint);
+         let br = Rect::from_min_size(pos2(r.max.x - 104.0, r.min.y + 16.0), vec2(88.0, 28.0));
+         let label = if running.as_deref() == Some(tut.id.as_str()) { "Resume" } else { "Start" };
+-        let clicked = widgets::text_button(ui, br, label, true, &t, egui::Id::unique(("learn-start", &tut.id))).clicked();
++        let clicked = widgets::text_button(ui, br, tr(label), true, &t, egui::Id::unique(("learn-start", &tut.id))).clicked();
+         app.auto.add(&format!("home.learn.{}", tut.id), r, &tut.title);
+         app.auto.add(&format!("home.learn.{}.start", tut.id), br, label);
+         if clicked || resp.clicked() {
+@@ -60,11 +60,21 @@ pub fn home_tab(app: &mut EffectcraftApp, ui: &mut egui::Ui, area: Rect) {
+                 app.ui.status = e.to_string();
+             }
+             app.ui.start_screen = false;
++            abre_vfx(app, &tut.id);
+         }
+         y += card_h;
+     }
+ }
+ 
++/// As aulas e os exemplos de VFX usam o painel VFX Roblox: abre a área de trabalho dele, senão o
++/// primeiro passo aponta para um painel que não está na tela.
++pub fn abre_vfx(app: &mut EffectcraftApp, id: &str) {
++    use crate::dock::WorkspaceExt as _;
++    if id.starts_with("vfx-") && !app.ui.dock.is_open(crate::dock::PanelKind::VfxRoblox) {
++        app.set_workspace("VFX Roblox");
++    }
++}
++
+ /// The automation element a step's target pattern points at (last frame's registry).
+ fn target_rect(app: &EffectcraftApp, pattern: &str) -> Option<Rect> {
+     let lid = app.session.state.selected_layers.first().map(|l| l.0);
 diff --git a/crates/ui-egui/src/panels/render_queue.rs b/crates/ui-egui/src/panels/render_queue.rs
 index 1cdcc9b33..36b6f833a 100644
 --- a/crates/ui-egui/src/panels/render_queue.rs
@@ -10229,12 +11244,72 @@ index 1cdcc9b33..36b6f833a 100644
  /// OpenEXR options: compression (marked where lossy at the module's bit depth) and bit depth.
  fn exr_menu(o: &effectcraft_engine::project::render_queue::OutputModule, v: &mut Vec<(String, Value)>) {
      v.push(("-".into(), Value::Null));
+diff --git a/crates/ui-egui/src/panels/templates.rs b/crates/ui-egui/src/panels/templates.rs
+index 6dd97eb4d..cb6f68712 100644
+--- a/crates/ui-egui/src/panels/templates.rs
++++ b/crates/ui-egui/src/panels/templates.rs
+@@ -162,7 +162,10 @@ pub fn home_tab(app: &mut EffectcraftApp, ui: &mut egui::Ui, area: Rect) {
+             return;
+         }
+         match app.session.execute("templates.create", json!({"id": id})) {
+-            Ok(_) => app.ui.start_screen = false,
++            Ok(_) => {
++                app.ui.start_screen = false;
++                super::learn::abre_vfx(app, &id);
++            }
+             Err(e) => app.ui.status = e.to_string(),
+         }
+     }
+@@ -222,7 +225,7 @@ mod tests {
+         ctx.run_ui(Default::default(), |ui| {
+             app.auto.begin_frame();
+             if app.ui.start_screen {
+-                crate::panels::home::show(app, ui, Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 860.0)));
++                crate::panels::home::show(app, ui, Rect::from_min_size(pos2(0.0, 0.0), TELA));
+             }
+             crate::panels::dialogs::show(app, ui.ctx());
+         })
+@@ -230,6 +233,9 @@ mod tests {
+         .clear();
+     }
+ 
++    /// Tall enough to show every template without scrolling.
++    const TELA: egui::Vec2 = vec2(1280.0, 2600.0);
++
+     /// Click the widget registered as `id`, then draw the frame that follows.
+     fn click(app: &mut EffectcraftApp, ctx: &egui::Context, id: &str) {
+         let [x, y, w, h] = app.auto.find(id).unwrap_or_else(|| panic!("{id} is not on screen")).rect;
+@@ -239,7 +245,7 @@ mod tests {
+             ctx.run_ui(egui::RawInput { events: vec![event], ..Default::default() }, |ui| {
+                 app.auto.begin_frame();
+                 if app.ui.start_screen {
+-                    crate::panels::home::show(app, ui, Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 860.0)));
++                    crate::panels::home::show(app, ui, Rect::from_min_size(pos2(0.0, 0.0), TELA));
+                 }
+                 crate::panels::dialogs::show(app, ui.ctx());
+             })
+@@ -265,11 +271,12 @@ mod tests {
+         assert_eq!(ev["frontend"], "file.newFromTemplate");
+         crate::menus::invoke(&mut app, &ctx, "file.newFromTemplate", json!({})).unwrap();
+         assert!(app.ui.start_screen && app.ui.home_templates && !app.ui.home_learn);
+-        for _ in 0..12 {
+-            frame(&mut app, &ctx);
+-        }
+         let list = entries(&mut app);
+         assert!(list.len() >= 8);
++        // One thumbnail is drawn per frame.
++        for _ in 0..list.len() + 4 {
++            frame(&mut app, &ctx);
++        }
+         for t in &list {
+             assert!(app.auto.find(&format!("home.templates.{}", t.id)).is_some(), "{}", t.id);
+             assert!(app.auto.find(&format!("home.templates.{}.open", t.id)).is_some(), "{}", t.id);
 diff --git a/crates/ui-egui/src/panels/vfx_roblox.rs b/crates/ui-egui/src/panels/vfx_roblox.rs
 new file mode 100644
-index 000000000..ce4d61490
+index 000000000..b4c5ba680
 --- /dev/null
 +++ b/crates/ui-egui/src/panels/vfx_roblox.rs
-@@ -0,0 +1,536 @@
+@@ -0,0 +1,574 @@
 +//! Painel VFX Roblox: o caminho inteiro em quatro passos (desenhar, testar em 3D, animar, exportar)
 +//! e a folha do flipbook ao vivo. Tudo aqui também existe no menu Roblox.
 +
@@ -10293,6 +11368,8 @@ index 000000000..ce4d61490
 +    edita: Option<(String, String)>,
 +    /// Um número do boneco está sendo arrastado: as mudanças viram um passo só de desfazer.
 +    arrasta: bool,
++    /// Passo de aula que o painel já trouxe para a vista (aula, passo).
++    rolou: Option<(String, usize)>,
 +}
 +
 +fn roda(app: &mut EffectcraftApp, ctx: &egui::Context, id: &str, p: Value) {
@@ -10304,8 +11381,33 @@ index 000000000..ce4d61490
 +pub fn show(app: &mut EffectcraftApp, ui: &mut egui::Ui, rect: Rect) {
 +    let mut est = std::mem::take(&mut app.vfx_roblox);
 +    let mut filho = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(10.0, 8.0))));
-+    egui::ScrollArea::vertical().id_salt("vfx-roblox").auto_shrink([false, false]).show(&mut filho, |ui| corpo(app, ui, &mut est));
++    egui::ScrollArea::vertical().id_salt("vfx-roblox").auto_shrink([false, false]).show(&mut filho, |ui| {
++        corpo(app, ui, &mut est);
++        segue_aula(app, ui, &mut est);
++    });
 +    app.vfx_roblox = est;
++}
++
++/// Numa aula, rola o painel uma vez por passo até o botão que o passo pede: numa tela comum ele
++/// fica abaixo da dobra, e quem está começando não sabe que precisa descer.
++fn segue_aula(app: &EffectcraftApp, ui: &egui::Ui, est: &mut Estado) {
++    let Some((tut, i)) = app.session.learn_current() else {
++        est.rolou = None;
++        return;
++    };
++    if est.rolou.as_ref().is_some_and(|(id, n)| *id == tut.id && *n == i) {
++        return;
++    }
++    let alvo = match tut.steps.get(i).and_then(|s| s.target.as_deref()) {
++        Some("timeline.ruler") => "vfxRoblox.folha",
++        Some(a) if a.starts_with("vfxRoblox.") => a,
++        _ => return,
++    };
++    if let Some(e) = app.auto.find(alvo) {
++        let r = Rect::from_min_size(pos2(e.rect[0], e.rect[1]), vec2(e.rect[2], e.rect[3]));
++        ui.scroll_to_rect(r, Some(egui::Align::Center));
++        est.rolou = Some((tut.id.clone(), i));
++    }
 +}
 +
 +fn titulo(ui: &mut egui::Ui, t: &Tokens, n: &str, texto: &str, dica: &str) {
@@ -10344,7 +11446,7 @@ index 000000000..ce4d61490
 +
 +    let alvo = roblox::alvo_da_folha(&app.session);
 +    let cena = alvo.is_some_and(|a| a.cena) || (alvo.is_none() && app.session.active_comp_id().is_some());
-+    titulo(ui, &t, "2", "Testar em 3D", "Vê a textura como partícula, com as mesmas regras do ParticleEmitter.");
++    titulo(ui, &t, "2", "Testar em 3D", "Vê a textura como partícula, com as mesmas regras do ParticleEmitter. Na cena, o botão do meio gira como no Blender.");
 +    if botao(app, ui, "testar", "Testar esta textura como partícula", true, alvo.is_some() && !cena) {
 +        roda(app, &ctx, "roblox.testarTextura", json!({}));
 +    }
@@ -10354,6 +11456,12 @@ index 000000000..ce4d61490
 +        && botao(app, ui, "somar", &format!("Somar a: {nome}"), false, true)
 +    {
 +        roda(app, &ctx, "roblox.somarNaCena", json!({}));
++    }
++    // Desenhar em 2D vendo o efeito em 3D: a tela dividida do After Effects num clique.
++    let dividida = roblox::divisao(&app.session).is_some();
++    let texto = if dividida { "Fechar a divisão 2D | 3D" } else { "Ver 2D e 3D lado a lado" };
++    if botao(app, ui, "dividir", texto, cena && !dividida, alvo.is_some() || dividida) {
++        roda(app, &ctx, "roblox.dividir", json!({}));
 +    }
 +    if botao(app, ui, "cena", "Nova cena de faíscas", false, true) {
 +        roda(app, &ctx, "roblox.novaCena", json!({}));
@@ -10448,7 +11556,12 @@ index 000000000..ce4d61490
 +        });
 +    });
 +    if let Some(e) = quer {
-+        roda(app, &ctx, "roblox.recolorir", json!({"elemento": e}));
++        // Com a tela dividida, a cor vale para o efeito inteiro, não só para a textura aberta.
++        let mut p = json!({"elemento": e});
++        if let Some(d) = roblox::divisao(&app.session) {
++            p["comp"] = json!(d.cena.0);
++        }
++        roda(app, &ctx, "roblox.recolorir", p);
 +    }
 +    ui.add_space(4.0);
 +    if botao(app, ui, "variar", "Sortear uma variação", false, tem) {
@@ -10771,6 +11884,550 @@ index 000000000..ce4d61490
 +    ui.add(egui::Label::new(egui::RichText::new(texto).font(Tokens::ui(11.0)).color(t.text_dim)).wrap());
 +    ui.add_space(3.0);
 +}
+diff --git a/crates/ui-egui/src/panels/viewer.rs b/crates/ui-egui/src/panels/viewer.rs
+index 910b19c36..b121ba52f 100644
+--- a/crates/ui-egui/src/panels/viewer.rs
++++ b/crates/ui-egui/src/panels/viewer.rs
+@@ -329,6 +329,7 @@ pub fn show(app: &mut EffectcraftApp, ui: &mut egui::Ui, rect: Rect) {
+         phase_dblclick(app, &ectx, &resp, &mut v);
+     }
+     phase_tail(app, ui, &ectx, &mut v);
++    cena::barra(app, ui, &v);
+     multiview::active_border(app, &ctx, &v.p, cid);
+ }
+ 
+@@ -1263,7 +1264,10 @@ fn phase_hover(app: &mut EffectcraftApp, ui: &mut egui::Ui, ectx: &EvalCtx, resp
+         } else if scroll.pan != egui::Vec2::ZERO && area.contains(hp) {
+             app.ui.viewer.pan = [app.ui.viewer.pan[0] + scroll.pan.x, app.ui.viewer.pan[1] + scroll.pan.y];
+         }
+-        if scrub.is_none() && (scroll.zoom - 1.0).abs() > 3e-4 && area.contains(hp) {
++        let amplia = scrub.is_none() && (scroll.zoom - 1.0).abs() > 3e-4 && area.contains(hp);
++        if amplia && !scroll.wheel_modified && cena::roda_na_livre(app, v.cid, scroll.zoom) {
++            // Na vista livre de uma cena de VFX a roda aproxima; Ctrl + roda ainda amplia a imagem.
++        } else if amplia {
+             let nz = (zoom * scroll.zoom).clamp(0.01, 32.0);
+             let before = map.to_comp(hp);
+             let new_origin = hp - vec2(before[0] as f32 * nz, before[1] as f32 * nz);
+@@ -1339,6 +1343,9 @@ fn phase_press(app: &mut EffectcraftApp, ui: &mut egui::Ui, ectx: &EvalCtx, resp
+ /// A middle-drag pans with any tool and doesn't enter the gesture phases, so nothing else can
+ /// happen under it (#2854). A left-button gesture already running keeps going until it ends.
+ fn middle_pan(app: &mut EffectcraftApp, ui: &egui::Ui, resp: &egui::Response, v: &Vw<'_>) -> bool {
++    if cena::navega_aqui(app, v.cid) {
++        return cena::arrasta(app, ui, resp, v);
++    }
+     let (middle, primary) = ui.input(|i| (i.pointer.middle_down(), i.pointer.primary_down() || i.pointer.primary_released()));
+     if !middle || !resp.is_pointer_button_down_on() || (primary && ui.data(|d| d.get_temp::<Gesture>(v.gid)).is_some()) {
+         return false;
+@@ -1642,6 +1649,13 @@ fn phase_dragstart(app: &mut EffectcraftApp, ui: &mut egui::Ui, ectx: &EvalCtx,
+                         let applied_path = move_path.then(|| ([0.0; 2], Arc::downgrade(&app.session.project)));
+                         Gesture::Move { layers, start: cpt, snap_src: None, applied_path }
+                     })
++                } else if cena::navega_aqui(app, ectx.comp_id) && {
++                    // O palco, os emissores e o ajuste ocupam o quadro inteiro: arrastar a imagem
++                    // só tiraria o efeito do lugar. O clique ainda escolhe a camada.
++                    let on_handle = handle_hits.iter().find(|(_, _, h, _)| h.distance(press) < HANDLE + 2.0).map(|h| h.0);
++                    on_handle.or_else(|| pick(app, ectx, cpt, mods.shift)).and_then(|l| comp.layer(l)).is_some_and(effectcraft_engine::commands::roblox::camada_de_cena)
++                } {
++                    None
+                 } else if let Some((lid, hi, ..)) = handle_hits.iter().find(|(_, _, h, _)| h.distance(press) < HANDLE + 2.0).cloned() {
+                     let layer = comp.layer(lid).cloned();
+                     layer.and_then(|layer| {
+@@ -2497,6 +2511,7 @@ fn phase_tail(app: &mut EffectcraftApp, ui: &mut egui::Ui, ectx: &EvalCtx, v: &m
+ }
+ pub(crate) use crate::widgets::hex_rgb;
+ 
++mod cena;
+ mod frame;
+ mod geometry;
+ mod gesture;
+diff --git a/crates/ui-egui/src/panels/viewer/cena.rs b/crates/ui-egui/src/panels/viewer/cena.rs
+new file mode 100644
+index 000000000..19294dd45
+--- /dev/null
++++ b/crates/ui-egui/src/panels/viewer/cena.rs
+@@ -0,0 +1,340 @@
++//! Cenas de VFX no visor: navegação igual à do Blender e a tela dividida entre a textura (2D) e a
++//! cena (3D). As outras comps ficam como no After Effects.
++
++use effectcraft_engine::commands::roblox::{self, Divisao};
++use effectcraft_engine::project::{Comp, ItemId};
++use effectcraft_engine::render::three_d::View3D;
++use egui::{Align2, Color32, Rect, Sense, Stroke, StrokeKind, Vec2, pos2, vec2};
++use serde_json::json;
++
++use super::gesture::Gesture;
++use super::view::{PanePicture, PaneStep, pane_scale, pane_step, pane_texture};
++use super::Vw;
++use crate::app::viewer_frames::PaneLens;
++use crate::frames::PANE_PRESA;
++use crate::state::Tool;
++use crate::theme::Tokens;
++use crate::{EffectcraftApp, widgets};
++
++const DICA: &str = "Botão do meio gira  ·  Shift + meio anda  ·  roda aproxima";
++
++/// Navegação do Blender: ligada nas preferências e só nas cenas de VFX, que são vistas em volta.
++pub(super) fn navega_aqui(app: &EffectcraftApp, cid: ItemId) -> bool {
++    app.session.prefs.general.blender_navigation && roblox::cena_vfx_aberta(&app.session, cid)
++}
++
++#[derive(Clone, Copy, PartialEq, Debug)]
++enum Modo {
++    Gira,
++    Anda,
++    Chega,
++}
++
++impl Modo {
++    fn de(m: egui::Modifiers) -> Modo {
++        if m.shift {
++            Modo::Anda
++        } else if m.command {
++            Modo::Chega
++        } else {
++            Modo::Gira
++        }
++    }
++    fn cursor(self) -> egui::CursorIcon {
++        match self {
++            Modo::Gira => egui::CursorIcon::Alias,
++            Modo::Anda => egui::CursorIcon::Move,
++            Modo::Chega => egui::CursorIcon::ResizeVertical,
++        }
++    }
++}
++
++/// A puxada em andamento. O movimento se acumula e só entra na vista quando o quadro anterior já
++/// está na tela: pedir um quadro novo a cada passo do mouse cancelaria o que estava saindo e a
++/// imagem ficaria parada até soltar.
++#[derive(Clone, Copy)]
++struct Puxada {
++    comp: u64,
++    d: Vec2,
++    modo: Modo,
++    /// O botão ainda está apertado.
++    segura: bool,
++    /// Quando a última parte entrou, para medir quanto o quadro demora.
++    entrou: f64,
++    /// Fração da resolução enquanto gira.
++    escala: f64,
++}
++
++fn id_da(comp: ItemId) -> egui::Id {
++    egui::Id::unique(("vfx-puxada", comp.0))
++}
++
++/// Junta o movimento deste quadro à puxada da vista de `comp`.
++fn junta(ctx: &egui::Context, comp: ItemId, d: Vec2, modo: Modo) {
++    let agora = ctx.input(|i| i.time);
++    ctx.data_mut(|m| {
++        let p = m.get_temp_mut_or_insert_with(id_da(comp), || Puxada { comp: comp.0, d: Vec2::ZERO, modo, segura: true, entrou: agora, escala: 0.5 });
++        if p.modo != modo {
++            (p.modo, p.d) = (modo, Vec2::ZERO);
++        }
++        if d.x.is_finite() && d.y.is_finite() {
++            p.d += d;
++        }
++        p.segura = true;
++    });
++}
++
++/// Leva a puxada acumulada para a vista livre quando `pronto` (o quadro da vista de agora está na
++/// tela). Volta a fração da resolução a usar enquanto a vista se mexe.
++fn entrega(app: &mut EffectcraftApp, ctx: &egui::Context, comp: ItemId, pronto: bool, zoom: f32) -> Option<f64> {
++    let mut p: Puxada = ctx.data(|m| m.get_temp(id_da(comp)))?;
++    let (agora, solto) = ctx.input(|i| (i.time, !i.pointer.any_down()));
++    p.segura &= !solto;
++    // Uma vista que nunca desenha não pode prender a puxada; tocando, o quadro muda sozinho.
++    let demora = agora - p.entrou;
++    let pronto = pronto || demora > 4.0 || (app.playback.playing && demora > 0.12);
++    if p.d != Vec2::ZERO && pronto {
++        // Mira uns 20 quadros por segundo: demorou, desenha menor; sobrou, desenha maior.
++        if (0.005..4.0).contains(&demora) && p.entrou > 0.0 {
++            p.escala = (p.escala * (0.05 / demora).sqrt().clamp(0.6, 1.3)).clamp(0.2, 1.0);
++        }
++        move_vista(app, comp, p.modo, p.d, zoom);
++        (p.d, p.entrou) = (Vec2::ZERO, agora);
++        ctx.request_repaint();
++    }
++    if !p.segura && p.d == Vec2::ZERO {
++        ctx.data_mut(|m| m.remove::<Puxada>(id_da(comp)));
++        ctx.request_repaint();
++        return None;
++    }
++    ctx.data_mut(|m| m.insert_temp(id_da(comp), p));
++    if p.d != Vec2::ZERO {
++        ctx.request_repaint_after(std::time::Duration::from_millis(8));
++    }
++    Some((p.escala * 8.0).ceil() / 8.0)
++}
++
++/// Um passo da vista livre. A câmera do efeito não muda: a primeira puxada sai dela com o mesmo
++/// enquadramento.
++fn move_vista(app: &mut EffectcraftApp, comp: ItemId, modo: Modo, d: Vec2, zoom: f32) {
++    let c = comp.0;
++    let _ = app.session.execute("view.free", json!({"comp": c}));
++    let (x, y) = (f64::from(d.x / zoom.max(1e-3)), f64::from(d.y / zoom.max(1e-3)));
++    let r = match modo {
++        Modo::Gira => app.session.execute("camera.orbit", json!({"comp": c, "mode": "aroundCameraPoi", "yaw": f64::from(-d.x) * 0.4, "pitch": f64::from(-d.y) * 0.4})),
++        Modo::Anda => app.session.execute("camera.pan", json!({"comp": c, "mode": "toCameraPoi", "dx": x, "dy": y})),
++        Modo::Chega => aproxima(app, comp, (f64::from(-d.y) * 0.006).exp()),
++    };
++    if let Err(e) = r {
++        app.ui.status = e.to_string();
++    }
++}
++
++/// Divide por `k` a distância até o ponto olhado.
++fn aproxima(app: &mut EffectcraftApp, comp: ItemId, k: f64) -> effectcraft_engine::Result<serde_json::Value> {
++    let Some(cam) = vista_livre(app, comp).filter(|c| !c.ortho) else { return Ok(json!(null)) };
++    let longe = (0..3).map(|i| (cam.poi[i] - cam.eye[i]).powi(2)).sum::<f64>().sqrt();
++    let amount = longe * (1.0 - 1.0 / k.clamp(0.5, 2.0));
++    app.session.execute("camera.dolly", json!({"comp": comp.0, "mode": "toCameraPoi", "amount": amount}))
++}
++
++/// A câmera da vista livre de `comp`; `None` na câmera do efeito.
++fn vista_livre(app: &EffectcraftApp, comp: ItemId) -> Option<effectcraft_engine::render::three_d::ViewCam> {
++    let c = app.session.project.comp(comp)?;
++    let w = app.session.state.views3d.get(&comp).filter(|w| w.current != View3D::ActiveCamera)?;
++    Some(w.cam(w.current, f64::from(c.width), f64::from(c.height)))
++}
++
++/// A roda na vista livre do visor principal: chega perto do ponto olhado, como no Blender. Na
++/// câmera do efeito ela segue ampliando a imagem.
++pub(super) fn roda_na_livre(app: &mut EffectcraftApp, comp: ItemId, zoom: f32) -> bool {
++    if !navega_aqui(app, comp) || vista_livre(app, comp).is_none_or(|c| c.ortho) {
++        return false;
++    }
++    let _ = aproxima(app, comp, f64::from(zoom));
++    true
++}
++
++/// Arrastar com o botão do meio (ou Alt + esquerdo) no visor principal: gira; com Shift anda e com
++/// Ctrl chega perto.
++pub(super) fn arrasta(app: &mut EffectcraftApp, ui: &egui::Ui, resp: &egui::Response, v: &Vw<'_>) -> bool {
++    let (meio, alt_esq, mods) = ui.input(|i| (i.pointer.middle_down(), i.pointer.primary_down() && i.modifiers.alt, i.modifiers));
++    let alt_esq = alt_esq && app.ui.tool == Tool::Selection;
++    if !(meio || alt_esq) || !resp.is_pointer_button_down_on() || (!meio && ui.data(|d| d.get_temp::<Gesture>(v.gid)).is_some()) {
++        return false;
++    }
++    ui.data_mut(|d| d.remove::<Gesture>(v.gid));
++    let modo = Modo::de(mods);
++    puxa(ui, resp, v.cid, if meio { egui::PointerButton::Middle } else { egui::PointerButton::Primary }, modo);
++    v.ctx.set_cursor_icon(modo.cursor());
++    true
++}
++
++fn puxa(ui: &egui::Ui, resp: &egui::Response, comp: ItemId, botao: egui::PointerButton, modo: Modo) {
++    crate::pointer_wrap::track_viewer(resp, botao);
++    let d = ui.input(|i| if i.pointer.button_pressed(botao) { Vec2::ZERO } else { i.pointer.delta() });
++    junta(ui.ctx(), comp, d, modo);
++}
++
++/// O fim da passada do visor numa cena de VFX: entrega a puxada e põe o botão que volta para a
++/// câmera do efeito, com a dica dos controles.
++pub(super) fn barra(app: &mut EffectcraftApp, ui: &mut egui::Ui, v: &Vw<'_>) {
++    if !navega_aqui(app, v.cid) || !v.comp.has_3d() {
++        app.ui.viewer.nav_scale = None;
++        return;
++    }
++    let escala = app.viewer_scale(v.zoom, v.ppp);
++    let quadro = v.comp.frame_rate.frame_at(app.session.time());
++    let pronto = app.viewer_shown.as_ref().is_some_and(|(_, k)| *k == app.frame_key(v.cid, quadro, escala));
++    app.ui.viewer.nav_scale = entrega(app, &v.ctx, v.cid, pronto, v.zoom);
++    controles(app, ui, v.cid, v.area, 30.0, "viewer");
++}
++
++/// "Voltar à câmera" (na vista livre) e a dica, no alto de `area`.
++fn controles(app: &mut EffectcraftApp, ui: &mut egui::Ui, comp: ItemId, area: Rect, desce: f32, onde: &str) {
++    let t = app.tokens;
++    let y = area.min.y + desce;
++    let mut x = area.min.x + 12.0;
++    if vista_livre(app, comp).is_some() {
++        let r = Rect::from_min_size(pos2(x, y), vec2(128.0, 24.0));
++        let volta = widgets::text_button(ui, r, "Voltar à câmera", true, &t, egui::Id::unique(("vfx-voltar-camera", onde))).clicked();
++        app.auto.add(&format!("{onde}.backToCamera"), r, "Voltar à câmera");
++        if volta {
++            let _ = app.session.execute("view.3d.activeCamera", json!({"comp": comp.0}));
++        }
++        x += 138.0;
++    }
++    if area.max.x - x > 340.0 {
++        ui.painter().text(pos2(x, y + 12.0), Align2::LEFT_CENTER, DICA, Tokens::ui(11.0), Color32::from_white_alpha(150));
++    }
++}
++
++/// A metade presa da tela dividida: a cena em 3D (que se gira ali mesmo) ou a textura em 2D, no
++/// mesmo instante da outra metade.
++pub(super) fn metade_presa(app: &mut EffectcraftApp, ui: &mut egui::Ui, d: &Divisao, comp: &Comp, r: Rect) {
++    let ctx = ui.ctx().clone();
++    let t = app.tokens;
++    let cid = d.presa();
++    let (cw, ch) = (comp.width as f32, comp.height as f32);
++    let (alto, baixo) = (30.0, 40.0);
++    let area = Rect::from_min_max(pos2(r.min.x + 8.0, r.min.y + alto), pos2(r.max.x - 8.0, r.max.y - baixo));
++    let zoom = (area.width() / cw).min(area.height() / ch).max(0.01);
++    let cr = Rect::from_center_size(area.center(), vec2(cw * zoom, ch * zoom));
++    let nome = app.session.project.item(cid).map(|i| i.name.clone()).unwrap_or_default();
++    let rotulo = format!("{} · {nome}", if d.cena_presa { "3D" } else { "2D" });
++    app.auto.add("viewer.locked", r, &rotulo);
++    let gira = d.cena_presa && navega_aqui(app, cid);
++
++    // Registrado antes dos botões, que ficam por cima dele.
++    if gira {
++        let resp = ui.interact(r, egui::Id::unique("viewer-metade-presa"), Sense::click_and_drag());
++        let (meio, esq, mods) = ui.input(|i| (i.pointer.middle_down(), i.pointer.primary_down(), i.modifiers));
++        if (meio || esq) && resp.is_pointer_button_down_on() {
++            let modo = Modo::de(mods);
++            puxa(ui, &resp, cid, if meio { egui::PointerButton::Middle } else { egui::PointerButton::Primary }, modo);
++            ctx.set_cursor_icon(modo.cursor());
++        } else if resp.hovered() {
++            let z = crate::panels::viewer_scroll(&ctx).zoom;
++            if (z - 1.0).abs() > 3e-4 {
++                let _ = app.session.execute("view.free", json!({"comp": cid.0}));
++                let _ = aproxima(app, cid, f64::from(z));
++            }
++        }
++    }
++
++    // O quadro, feito em segundo plano; enquanto não chega, fica o último.
++    let puxando = ctx.data(|m| m.get_temp::<Puxada>(id_da(cid))).filter(|p| p.comp == cid.0).map_or(1.0, |p| p.escala);
++    let escala = pane_scale(zoom * ctx.pixels_per_point() * puxando as f32);
++    let tempo = roblox::tempo_da_presa(&app.session, d).unwrap_or_else(|| app.session.time_of(cid));
++    let lente = PaneLens { view: vista_livre(app, cid).map(|c| c.state()), camera: None };
++    let id = egui::Id::unique("viewer-metade-presa-imagem");
++    let mut pic: PanePicture = ctx.data(|m| m.get_temp(id)).unwrap_or_default();
++    let desenhado = pic.drawn.as_ref().map(|(k, _)| *k).filter(|k| k.comp == cid.0);
++    let (chave, veio) = app.pane_frame(cid, comp.frame_rate.frame_at(tempo), escala, lente, PANE_PRESA, desenhado);
++    if let Some((k, img)) = veio
++        && pane_step(k, desenhado, pic.failed) == PaneStep::Convert
++    {
++        match pane_texture(app, &ctx, PANE_PRESA, img, pic.drawn.as_ref().map(|(_, tex)| tex)) {
++            Some(tex) => {
++                if k == chave {
++                    app.frames.release_pane(PANE_PRESA);
++                }
++                pic.drawn = Some((k, tex));
++            }
++            None => pic.failed = Some(k),
++        }
++    }
++    if let Some((k, _)) = pic.drawn.as_mut()
++        && *k == chave
++    {
++        k.revision = chave.revision;
++    }
++    ctx.data_mut(|m| m.insert_temp(id, pic.clone()));
++    let pronto = pic.drawn.as_ref().is_some_and(|(k, _)| *k == chave);
++    if gira {
++        entrega(app, &ctx, cid, pronto, zoom);
++    }
++
++    let p = ui.painter().with_clip_rect(r);
++    if d.cena_presa {
++        let b = comp.background;
++        p.rect_filled(cr, 0.0, Color32::from_rgb((b[0] * 255.0) as u8, (b[1] * 255.0) as u8, (b[2] * 255.0) as u8));
++    } else {
++        super::checker(&p, cr);
++    }
++    if let Some((_, tex)) = pic.drawn.as_ref().filter(|(k, _)| k.comp == cid.0) {
++        p.image(tex.id(), cr, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
++    }
++    p.rect_stroke(cr, 0.0, Stroke::new(1.0, Color32::from_black_alpha(160)), StrokeKind::Outside);
++    p.text(pos2(r.min.x + 12.0, r.min.y + alto / 2.0), Align2::LEFT_CENTER, &rotulo, Tokens::semibold(12.0), Color32::from_white_alpha(225));
++
++    // Fechar e trocar de lado.
++    let fecha = Rect::from_min_size(pos2(r.max.x - 28.0, r.min.y + 4.0), vec2(22.0, 22.0));
++    if widgets::text_button(ui, fecha, "\u{00d7}", false, &t, egui::Id::unique("viewer-metade-fecha")).clicked() {
++        let _ = app.session.execute("view.closeLockedViewer", json!({}));
++    }
++    app.auto.add("viewer.locked.close", fecha, "Close Locked Viewer");
++    let texto = if d.cena_presa { "Ajustar na cena" } else { "Desenhar em 2D" };
++    let troca = Rect::from_min_size(pos2(fecha.min.x - 130.0, r.min.y + 4.0), vec2(124.0, 22.0));
++    if d.textura.is_some() {
++        if widgets::text_button(ui, troca, texto, false, &t, egui::Id::unique("viewer-metade-troca")).clicked()
++            && let Err(e) = app.session.execute("roblox.dividir", json!({"trocar": true}))
++        {
++            app.ui.status = e.to_string();
++        }
++        app.auto.add("viewer.locked.swap", troca, texto);
++    }
++    if gira {
++        controles(app, ui, cid, r, alto + 6.0, "viewer.locked");
++    }
++    if d.cena_presa {
++        texturas(app, ui, d, r);
++    }
++}
++
++/// Uma linha com as texturas da cena: clicar abre a textura em 2D na outra metade.
++fn texturas(app: &mut EffectcraftApp, ui: &mut egui::Ui, d: &Divisao, r: Rect) {
++    let t = app.tokens;
++    let y = r.max.y - 33.0;
++    let mut x = r.min.x + 12.0;
++    ui.painter().text(pos2(x, y + 12.0), Align2::LEFT_CENTER, "Desenhar:", Tokens::ui(11.0), Color32::from_white_alpha(170));
++    x += 62.0;
++    let mut abre = None;
++    for (i, (item, nome)) in roblox::texturas_da_cena(&app.session, d.cena).into_iter().enumerate() {
++        let w = ui.painter().layout_no_wrap(nome.clone(), Tokens::ui(12.0), Color32::WHITE).size().x + 22.0;
++        if x + w > r.max.x - 8.0 {
++            break;
++        }
++        let b = Rect::from_min_size(pos2(x, y), vec2(w, 24.0));
++        if widgets::text_button(ui, b, &nome, d.textura == Some(item), &t, egui::Id::unique(("viewer-metade-textura", i))).clicked() {
++            abre = Some(item);
++        }
++        app.auto.add(&format!("viewer.locked.textura.{i}"), b, &nome);
++        x += w + 6.0;
++    }
++    if let Some(item) = abre
++        && let Err(e) = app.session.execute("roblox.dividir", json!({"ligar": true, "comp": d.cena.0, "textura": item.0}))
++    {
++        app.ui.status = e.to_string();
++    }
++}
+diff --git a/crates/ui-egui/src/panels/viewer/frame.rs b/crates/ui-egui/src/panels/viewer/frame.rs
+index 86da54bec..126dd18d2 100644
+--- a/crates/ui-egui/src/panels/viewer/frame.rs
++++ b/crates/ui-egui/src/panels/viewer/frame.rs
+@@ -129,6 +129,10 @@ pub(crate) fn extended_region(
+     if view == View3D::ActiveCamera && !comp.draft_3d {
+         return None;
+     }
++    // O palco e os emissores de uma cena de VFX enchem só o quadro: em volta não há o que mostrar.
++    if super::cena::navega_aqui(app, cid) {
++        return None;
++    }
+     let a = map.to_comp(map.area.min);
+     let b = map.to_comp(map.area.max);
+     effectcraft_engine::render::extended_region(comp.width, comp.height, [a[0], a[1], b[0], b[1]], 1.0)
+diff --git a/crates/ui-egui/src/panels/viewer/view.rs b/crates/ui-egui/src/panels/viewer/view.rs
+index f1eefeb5e..cd2845f22 100644
+--- a/crates/ui-egui/src/panels/viewer/view.rs
++++ b/crates/ui-egui/src/panels/viewer/view.rs
+@@ -27,7 +27,10 @@ pub(super) fn aux_views(
+     let main = panes.iter().find(|(pos, _)| *pos == active).map_or(full, |(_, r)| *r);
+     // A position with no side pane in this pass (the layout hides it, or it is the active one)
+     // waits for no frame: it would never draw the frame it asked for, so never release it.
+-    let side: Vec<usize> = panes.iter().map(|(pos, _)| *pos).filter(|pos| *pos != active).collect();
++    let mut side: Vec<usize> = panes.iter().map(|(pos, _)| *pos).filter(|pos| *pos != active).collect();
++    if effectcraft_engine::commands::roblox::divisao(&app.session).is_some() {
++        side.push(crate::frames::PANE_PRESA);
++    }
+     app.frames.retain_panes(&side);
+     let ctx = ui.ctx().clone();
+     // The active pane draws no view selector: one left open would be open again when the pane
+@@ -245,7 +248,7 @@ fn close_selector(ctx: &egui::Context, pos: usize) {
+ 
+ /// The render scale of a side pane drawn at `pixels` screen pixels per comp pixel: in eighths, so
+ /// resizing reuses frames, in (0, 1] whatever the magnification, as a passive viewer's.
+-fn pane_scale(pixels: f32) -> f64 {
++pub(super) fn pane_scale(pixels: f32) -> f64 {
+     let eighths = (f64::from(pixels) * 8.0).ceil();
+     // (a hostile magnification, NaN too, renders the smallest frame)
+     if eighths.is_nan() { 1.0 / 8.0 } else { eighths.clamp(1.0, 8.0) / 8.0 }
+@@ -254,15 +257,15 @@ fn pane_scale(pixels: f32) -> f64 {
+ /// What a side pane drew last: the frame's key and its texture, and the key of a frame it could
+ /// not show.
+ #[derive(Clone, Default)]
+-struct PanePicture {
+-    drawn: Option<(FrameKey, PaneTex)>,
+-    failed: Option<FrameKey>,
++pub(super) struct PanePicture {
++    pub(super) drawn: Option<(FrameKey, PaneTex)>,
++    pub(super) failed: Option<FrameKey>,
+ }
+ 
+ /// A side pane's texture: pixels uploaded to egui, or a GPU frame registered as a native
+ /// egui-wgpu texture (no readback), the pane's registration updated in place.
+ #[derive(Clone)]
+-enum PaneTex {
++pub(super) enum PaneTex {
+     Cpu(egui::TextureHandle),
+     /// The frame is held so its texture outlives the registration.
+     Gpu {
+@@ -272,7 +275,7 @@ enum PaneTex {
+ }
+ 
+ impl PaneTex {
+-    fn id(&self) -> egui::TextureId {
++    pub(super) fn id(&self) -> egui::TextureId {
+         match self {
+             PaneTex::Cpu(h) => h.id(),
+             PaneTex::Gpu { id, .. } => *id,
+@@ -281,7 +284,7 @@ impl PaneTex {
+ }
+ 
+ #[derive(Clone, Copy, PartialEq, Debug)]
+-enum PaneStep {
++pub(super) enum PaneStep {
+     /// Draw what the pane has.
+     Keep,
+     /// Make a texture of the new frame.
+@@ -290,7 +293,7 @@ enum PaneStep {
+ 
+ /// Whether a pane makes a texture of the frame `wanted`, which landed: not when it already drew
+ /// it (`drawn`) or could not show it before (`failed`: each frame is tried once).
+-fn pane_step(wanted: FrameKey, drawn: Option<FrameKey>, failed: Option<FrameKey>) -> PaneStep {
++pub(super) fn pane_step(wanted: FrameKey, drawn: Option<FrameKey>, failed: Option<FrameKey>) -> PaneStep {
+     if drawn == Some(wanted) || failed == Some(wanted) { PaneStep::Keep } else { PaneStep::Convert }
+ }
+ 
+@@ -298,7 +301,7 @@ fn pane_step(wanted: FrameKey, drawn: Option<FrameKey>, failed: Option<FrameKey>
+ /// uploaded (into the old texture when it has their size), GPU frames become native egui-wgpu
+ /// textures and are never read back. `None`: the frame cannot be shown (a GPU frame without
+ /// egui-wgpu's device).
+-fn pane_texture(app: &EffectcraftApp, ctx: &egui::Context, pos: usize, img: FrameImage, old: Option<&PaneTex>) -> Option<PaneTex> {
++pub(super) fn pane_texture(app: &EffectcraftApp, ctx: &egui::Context, pos: usize, img: FrameImage, old: Option<&PaneTex>) -> Option<PaneTex> {
+     let smooth = app.session.prefs.viewer_zoom_smooth();
+     match crate::panels::viewers::cpu_passive_image(app, img, None) {
+         FrameImage::Cpu(c) => {
+@@ -407,6 +410,10 @@ pub(super) fn locked_pane(app: &mut EffectcraftApp, ui: &mut egui::Ui, full: Rec
+     let p = ui.painter().clone();
+     p.rect_filled(Rect::from_min_max(pos2(r.max.x, full.min.y), pos2(main.min.x, full.max.y)), 0.0, Color32::from_black_alpha(200));
+     p.rect_filled(r, 0.0, bg);
++    if let Some(d) = effectcraft_engine::commands::roblox::divisao(&app.session) {
++        super::cena::metade_presa(app, ui, &d, &comp, r);
++        return main;
++    }
+     let (cw, ch) = (comp.width as f32, comp.height as f32);
+     let fit = ((r.width() - 20.0) / cw).min((r.height() - 44.0) / ch).max(0.01);
+     let cr = Rect::from_center_size(r.center(), vec2(cw * fit, ch * fit));
+diff --git a/crates/ui-egui/src/state.rs b/crates/ui-egui/src/state.rs
+index 6789ef226..aa31d72dd 100644
+--- a/crates/ui-egui/src/state.rs
++++ b/crates/ui-egui/src/state.rs
+@@ -322,6 +322,9 @@ pub struct ViewerState {
+     /// The pointer is dragging in the viewer this frame (Adaptive Resolution).
+     #[serde(skip)]
+     pub interacting: bool,
++    /// Girando a vista de uma cena de VFX: a fração da resolução com que ela desenha enquanto isso.
++    #[serde(skip)]
++    pub nav_scale: Option<f64>,
+     /// A drag outside the viewer changed the frame on screen: a property scrub in Effect Controls,
+     /// or any Timeline or Properties drag ([`crate::panels::drag_preview`]). Adaptive Resolution
+     /// draws a draft until the primary button is up, which clears it.
+@@ -383,6 +386,7 @@ impl Default for ViewerState {
+             ruler_origin: [0.0, 0.0],
+             roi_draw: false,
+             interacting: false,
++            nav_scale: None,
+             property_interacting: false,
+             extended: None,
+             pasteboard: None,
+diff --git a/docs/control-protocol.md b/docs/control-protocol.md
+index 5e88d96aa..b3d017571 100644
+--- a/docs/control-protocol.md
++++ b/docs/control-protocol.md
+@@ -202,7 +202,7 @@ Points are logical window coordinates. A target is `{id}` (the element's centre;
+ |---|---|
+ | `ui.click` | `{id \| x,y, button?: left\|right\|middle, count?, modifiers?}` |
+ | `ui.move` | `{id \| x,y}` |
+-| `ui.drag` | `{from: target, to: target, steps? (12), modifiers?}`: press, move, release |
++| `ui.drag` | `{from: target, to: target, steps? (12), modifiers?, button? (`left`, `middle`, `right`)}`: press, move, release |
+ | `ui.scroll` | `{id \| x,y, dx?, dy?, unit?: point\|line, source?: wheel\|trackpad, pinch?, modifiers?}`: `line` is a mouse wheel (zooms the viewers); `point` (default) is a pixel-precise scroll; `source: trackpad` pans the viewers (as on macOS); with no `source` the viewers take a scroll in points as a wheel until one moves on both axes (a trackpad: from then on it pans); `pinch` is a trackpad pinch's zoom factor |
+ | `ui.key` | `{key}`, for example `Space`, `F9`, `Cmd+Z`, `Cmd+Shift+Z`, `PageDown`, `Escape` |
+ | `ui.type` | `{text}`: text input into the focused field |
 diff --git a/docs/effects.md b/docs/effects.md
 index 7e3b90067..fcb63e9da 100644
 --- a/docs/effects.md
@@ -10832,3 +12489,15 @@ index 7e3b90067..fcb63e9da 100644
 +| Raio | `ec.vfx.forma.raio` | 17 |  | 32 | Implemented |
 +| Selo de Estilhaços | `ec.vfx.forma.selo` | 17 |  | 32 | Implemented |
 +
+diff --git a/docs/preferences.md b/docs/preferences.md
+index ee6415755..0fb6ae5f4 100644
+--- a/docs/preferences.md
++++ b/docs/preferences.md
+@@ -36,6 +36,7 @@ Commands (CLI, MCP, control channel):
+ - `general.recentItems`: Recent Projects Shown
+ - `general.showToolTips`: Show Tool Tips
+ - `general.viewerWheelScrubbing`: Scrub Composition Frames with Mouse Wheel (off by default). On: an unmodified mouse wheel over the Composition viewer steps frames, and the smoothed tail of that notch does not zoom or pan. Ctrl/Cmd+wheel and a trackpad still zoom and pan.
++- `general.blenderNavigation`: Blender Navigation in VFX Roblox Scenes (on by default). In a composition with a Roblox stage or emitter, a middle-drag orbits a free view (`view.free`, the camera layer is not edited), Shift+middle pans, Ctrl+middle and the wheel move closer or away, and Alt+left orbits too. Dragging a full-frame layer of the scene with the Selection tool does not move it. Every other composition keeps After Effects' middle-drag pan.
+ - `general.createLayersAtCompStart`: Create Layers at Composition Start Time
+ - `general.fitNewLayersToWorkArea`: Fit New Layers to Work Area (off by default). On: new text, solid, shape, null and adjustment layers start at the work area start and end at its end, ahead of Create Layers at Composition Start Time. Footage and compositions keep their own length.
+ - `general.defaultSpatialLinear`: Default Spatial Interpolation to Linear

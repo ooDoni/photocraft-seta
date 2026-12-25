@@ -8,6 +8,9 @@ O [EffectCraft](https://github.com/storytold/effectcraft) com ferramentas para c
   incluindo a beta Detail, Warp e AlphaErosion.
 - **Rigs R6 e R15** no palco, com as medidas do Roblox. **Importar Animacao** le `.rbxm`, `.rbxmx` e `.rbxl`
   e usa os eventos da animacao para disparar os emissores.
+- **Tela dividida 2D e 3D**: a textura de um lado, a cena do outro, no mesmo instante do golpe.
+- **Navegacao do Blender** nas cenas de VFX: botao do meio gira, Shift + meio anda, a roda aproxima
+  (Preferencias > General > Blender Navigation desliga). As outras composicoes ficam como no After Effects.
 - **Exportar**: folha de flipbook em PNG 1024, `.rbxmx`, `.luau`, a pasta com o efeito completo
   ou o **Module do golpe** (tempos, eventos, texturas e emissores).
 - **Agilizar**: Trocar Paleta (12 elementos), Sortear Variacao, Mudar a Vida, Importar Flipbook, Impact Frames no Golpe.
