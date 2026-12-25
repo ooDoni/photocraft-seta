@@ -21,6 +21,19 @@ O [EffectCraft](https://github.com/storytold/effectcraft) com ferramentas para c
   Precisa ligar no Studio "Allow Local Plugins To Create Assets". A mesma imagem nao sobe duas vezes.
 - **Exportar**: folha de flipbook em PNG 1024, `.rbxmx`, `.luau`, a pasta com o efeito completo
   ou o **Module do golpe** (tempos, eventos, texturas e emissores).
+- **16 pecas e 10 efeitos inteiros prontos**: explosao, corte pesado, laser, raio do ceu, invocacao, arrancada...
+  Um clique monta a cena com camadas editaveis; `roblox.receita` monta por comando, com cor, tempo e pecas a escolher.
+- **Todos os quadros**: folha com o golpe inteiro no visor, e papel vegetal com os quadros vizinhos.
+- **Esticar a cena toda** (mais rapida ou mais lenta, com keyframes, vidas e velocidades juntos), **conferir o peso**
+  (particulas, texturas e Beams) e **exportar em todas as paletas** de uma vez.
+- **46 presets de VFX** (Impacto, Energia, Cores de Poder, Entrar e Sair), feitos do zero.
+- **Presets `.ffx` do After Effects** em Animation > Apply Animation Preset, ou na pasta `Documentos/EffectCraft/Presets`
+  (com subpastas). **Templates `.mogrt`** em File > Import.
+- **`.aep`, `.mogrt` e `.ffx` mais completos**: mais de 140 efeitos do After que antes chegavam sem desenhar agora
+  entram pelo nome dos parametros; o relatorio diz quais, porque a conta de cada um nao foi conferida com o original.
+- **Camada como material 3D**: em Material Options, Texture poe uma composicao em cubo, esfera, plano, anel, cone,
+  cilindro ou modelo importado; Tile e Offset repetem e fazem correr. Cone e cilindro podem abrir as pontas.
+- **Pedir por conversa**: Copiar o guia, colar no Claude com o pedido, colar a resposta e clicar em Montar.
 - **Agilizar**: Trocar Paleta (12 elementos), Sortear Variacao, Mudar a Vida, Importar Flipbook, Impact Frames no Golpe.
 - 5 aulas dentro do app e 11 efeitos prontos para desmontar.
 
