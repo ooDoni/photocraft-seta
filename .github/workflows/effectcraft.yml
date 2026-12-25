@@ -79,8 +79,10 @@ jobs:
         shell: pwsh
         run: |
           $cli = "ec\target\$env:TARGET\release\effectcraft-cli.exe"
-          & $cli run roblox.novaTextura '{"forma":"corte"}' roblox.conferir '{}' --save teste.ecproj --json
+          '{"command":"roblox.novaTextura","params":{"forma":"corte"}}', '{"command":"roblox.testarTextura","params":{}}', '{"command":"roblox.exportarTudo","params":{"path":"teste"}}' | Set-Content passos.jsonl -Encoding ascii
+          & $cli run --commands passos.jsonl --empty --json
           if ($LASTEXITCODE) { throw 'o teste do programa falhou' }
+          if (-not (Test-Path teste\efeito.rbxmx)) { throw 'a exportacao nao gravou os arquivos' }
 
       - name: Publicar
         shell: pwsh
