@@ -4,6 +4,8 @@ O [EffectCraft](https://github.com/storytold/effectcraft) com ferramentas para c
 
 - Painel **VFX Roblox**: desenhar, testar em 3D, animar o boneco, conferir e exportar, com a folha do flipbook ao vivo.
 - **10 formas animadas**: corte, impacto, kanji, anel, fumaca, chama, raio, pincelada, linhas e selo.
+- **8 formas de manga**, brancas e de borda seca: estouro, onda de espinhos, fissura, risco, linhas de foco, mordida,
+  tira rasgada e escorrido. A cor vem da particula, entao a mesma folha serve para tudo.
 - **Emissor de Particulas (Roblox)**: os controles do ParticleEmitter, simulados em 3D e em studs,
   incluindo a beta Detail, Warp e AlphaErosion.
 - **Rigs R6 e R15** no palco, com as medidas do Roblox. **Importar Animacao** le `.rbxm`, `.rbxmx` e `.rbxl`
@@ -21,7 +23,7 @@ O [EffectCraft](https://github.com/storytold/effectcraft) com ferramentas para c
   Precisa ligar no Studio "Allow Local Plugins To Create Assets". A mesma imagem nao sobe duas vezes.
 - **Exportar**: folha de flipbook em PNG 1024, `.rbxmx`, `.luau`, a pasta com o efeito completo
   ou o **Module do golpe** (tempos, eventos, texturas e emissores).
-- **16 pecas e 10 efeitos inteiros prontos**: explosao, corte pesado, laser, raio do ceu, invocacao, arrancada...
+- **21 pecas e 13 efeitos inteiros prontos**: impacto de manga, mordida, soco no chao, explosao, corte pesado, laser, raio do ceu, invocacao, arrancada...
   Um clique monta a cena com camadas editaveis; `roblox.receita` monta por comando, com cor, tempo e pecas a escolher.
 - **Todos os quadros**: folha com o golpe inteiro no visor, e papel vegetal com os quadros vizinhos.
 - **Esticar a cena toda** (mais rapida ou mais lenta, com keyframes, vidas e velocidades juntos), **conferir o peso**
@@ -35,7 +37,7 @@ O [EffectCraft](https://github.com/storytold/effectcraft) com ferramentas para c
   cilindro ou modelo importado; Tile e Offset repetem e fazem correr. Cone e cilindro podem abrir as pontas.
 - **Pedir por conversa**: Copiar o guia, colar no Claude com o pedido, colar a resposta e clicar em Montar.
 - **Agilizar**: Trocar Paleta (12 elementos), Sortear Variacao, Mudar a Vida, Importar Flipbook, Impact Frames no Golpe.
-- 5 aulas dentro do app e 11 efeitos prontos para desmontar.
+- 6 aulas dentro do app e 11 efeitos prontos para desmontar.
 
 O resto funciona como o After Effects. Alem do Roblox, este branch completa o que faltava:
 efeitos Contour Paint e De-esser, Polar Coordinates no mesmo sentido do After, compressao de PNG e recentes no Quick Apply.
