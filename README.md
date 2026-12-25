@@ -23,7 +23,7 @@ O [EffectCraft](https://github.com/storytold/effectcraft) com ferramentas para c
   Precisa ligar no Studio "Allow Local Plugins To Create Assets". A mesma imagem nao sobe duas vezes.
 - **Exportar**: folha de flipbook em PNG 1024, `.rbxmx`, `.luau`, a pasta com o efeito completo
   ou o **Module do golpe** (tempos, eventos, texturas e emissores).
-- **21 pecas e 13 efeitos inteiros prontos**: impacto de manga, mordida, soco no chao, explosao, corte pesado, laser, raio do ceu, invocacao, arrancada...
+- **22 pecas e 14 efeitos inteiros prontos**: fogo de tinta (nasce branco, queima e morre preto), impacto de manga, mordida, soco no chao, explosao, corte pesado, laser, raio do ceu, invocacao, arrancada...
   Um clique monta a cena com camadas editaveis; `roblox.receita` monta por comando, com cor, tempo e pecas a escolher.
 - **Todos os quadros**: folha com o golpe inteiro no visor, e papel vegetal com os quadros vizinhos.
 - **Esticar a cena toda** (mais rapida ou mais lenta, com keyframes, vidas e velocidades juntos), **conferir o peso**
@@ -37,7 +37,12 @@ O [EffectCraft](https://github.com/storytold/effectcraft) com ferramentas para c
   cilindro ou modelo importado; Tile e Offset repetem e fazem correr. Cone e cilindro podem abrir as pontas.
 - **Pedir por conversa**: Copiar o guia, colar no Claude com o pedido, colar a resposta e clicar em Montar.
 - **Agilizar**: Trocar Paleta (12 elementos), Sortear Variacao, Mudar a Vida, Importar Flipbook, Impact Frames no Golpe.
-- 6 aulas dentro do app e 11 efeitos prontos para desmontar.
+- **48 aulas do zero**, dentro do app: 21 desenhos, 14 efeitos inteiros e 13 projetos, comecando da tela vazia e so com as
+  ferramentas do After. Uma janelinha acende onde clicar, mostra o que deve aparecer, marca cada numero quando ele esta
+  certo e, se quiser, faz o passo no seu lugar. Painel VFX Roblox > Aulas.
+- **Contorno de Energia** (fio aceso em volta de texto, forma ou mascara, com ruido e tremor) e **Brilho Profundo**
+  (luz com a queda de uma luz de verdade), feitos do zero: o que o pessoal costuma buscar em plug-ins pagos.
+- Mais 6 aulas de conceito e 11 efeitos prontos para desmontar.
 
 O resto funciona como o After Effects. Alem do Roblox, este branch completa o que faltava:
 efeitos Contour Paint e De-esser, Polar Coordinates no mesmo sentido do After, compressao de PNG e recentes no Quick Apply.
