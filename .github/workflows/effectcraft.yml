@@ -1,0 +1,98 @@
+# Compila o EffectCraft com as ferramentas de VFX para Roblox (Windows) e publica o .exe numa Release.
+# Roda a cada push neste branch. O branch main (PhotoCraft) nao e afetado.
+name: Compilar EffectCraft (VFX Roblox)
+
+on:
+  push:
+    branches: [effectcraft-vfx]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: compilar-effectcraft
+  cancel-in-progress: true
+
+env:
+  # Versao do EffectCraft em que o patch e aplicado: v0.27.0-rc.1
+  EFFECTCRAFT_COMMIT: 13b21e95673db37e5d3dd256c9efafa89db4f28b
+  TARGET: x86_64-pc-windows-msvc
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: vfx
+
+      - name: Baixar o EffectCraft e aplicar o patch
+        shell: pwsh
+        run: |
+          git init -q ec
+          git -C ec config core.autocrlf false
+          git -C ec config core.longpaths true
+          git -C ec remote add origin https://github.com/storytold/effectcraft.git
+          git -C ec fetch -q --depth 1 origin $env:EFFECTCRAFT_COMMIT
+          if ($LASTEXITCODE) { throw 'falhou baixar o EffectCraft' }
+          git -C ec checkout -q FETCH_HEAD
+          if ($LASTEXITCODE) { throw 'falhou checkout' }
+          git -C ec apply --whitespace=nowarn "$env:GITHUB_WORKSPACE\vfx\vfx-roblox.patch"
+          if ($LASTEXITCODE) { throw 'o patch nao aplicou' }
+
+      - name: Rust
+        shell: pwsh
+        working-directory: ec
+        run: |
+          $channel = 'stable'
+          if (Test-Path rust-toolchain.toml) {
+            $m = Select-String -Path rust-toolchain.toml -Pattern '^channel\s*=\s*"([^"]+)"' | Select-Object -First 1
+            if ($m) { $channel = $m.Matches[0].Groups[1].Value }
+          }
+          rustup toolchain install $channel --profile minimal --target $env:TARGET
+          rustup default $channel
+          rustc --version
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ec
+          key: effectcraft-vfx
+          cache-on-failure: true
+
+      - name: Compilar
+        shell: pwsh
+        working-directory: ec
+        env:
+          CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+          CARGO_PROFILE_RELEASE_LTO: 'off'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+          CARGO_INCREMENTAL: '0'
+          EFFECTCRAFT_BUILD_SHA: ${{ env.EFFECTCRAFT_COMMIT }}
+        run: |
+          cargo build --release --locked -p effectcraft -p effectcraft-cli --target $env:TARGET
+          if ($LASTEXITCODE) { throw 'cargo build falhou' }
+
+      - name: Testar as ferramentas de VFX
+        shell: pwsh
+        run: |
+          $cli = "ec\target\$env:TARGET\release\effectcraft-cli.exe"
+          & $cli run roblox.novaTextura '{"forma":"corte"}' roblox.conferir '{}' --save teste.ecproj --json
+          if ($LASTEXITCODE) { throw 'o teste do programa falhou' }
+
+      - name: Publicar
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "effectcraft-v${{ github.run_number }}"
+          Copy-Item "ec\target\$env:TARGET\release\effectcraft.exe" EffectCraft-VFX.exe
+          Copy-Item "ec\target\$env:TARGET\release\effectcraft-cli.exe" effectcraft-cli.exe
+          (Get-Content vfx\INSTALAR-EFFECTCRAFT.bat -Raw).Replace('__REPO__', '${{ github.repository }}') | Set-Content INSTALAR-EFFECTCRAFT.bat -NoNewline
+          $msg = (git -C vfx log -1 --pretty=%s) -join "`n"
+          $notes = "$msg`n`nPara instalar ou atualizar: de dois cliques em INSTALAR-EFFECTCRAFT.bat."
+          # --latest=false: a versao 'latest' deste repositorio continua sendo a do PhotoCraft.
+          gh release create $tag EffectCraft-VFX.exe effectcraft-cli.exe INSTALAR-EFFECTCRAFT.bat --repo "${{ github.repository }}" --target effectcraft-vfx --title "EffectCraft (VFX Roblox) $tag" --notes $notes --latest=false
+          if ($LASTEXITCODE) { throw 'falhou publicar' }
