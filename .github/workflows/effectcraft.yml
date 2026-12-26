@@ -15,8 +15,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Versao do EffectCraft em que o patch e aplicado: v0.27.0-rc.1
-  EFFECTCRAFT_COMMIT: 13b21e95673db37e5d3dd256c9efafa89db4f28b
+  # Versao do EffectCraft em que o patch e aplicado: v0.27.1 (main de 25/12/2026)
+  EFFECTCRAFT_COMMIT: 7433b23e9f4ece53980562fef60f70aad2bc90f5
   TARGET: x86_64-pc-windows-msvc
 
 jobs:
@@ -87,6 +87,60 @@ jobs:
           & $cli run --commands passos2.jsonl --empty --json
           if ($LASTEXITCODE) { throw 'o teste da versao 2 falhou' }
 
+      # Se esta parte falhar, a versao sai do mesmo jeito, so sem a ponte dos plug-ins.
+      - name: Ponte dos plug-ins do After (.aex)
+        continue-on-error: true
+        shell: pwsh
+        env:
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+          CARGO_INCREMENTAL: '0'
+        run: |
+          Invoke-WebRequest https://static.crates.io/crates/aexlo/aexlo-0.3.0.crate -OutFile aexlo.crate -UseBasicParsing
+          if ((Get-FileHash aexlo.crate).Hash -ne 'b596994097f5cc0023d94ed99578d8ccd929c710e96c9390b6e9ce0bb48ade2a') { throw 'aexlo diferente do esperado' }
+          tar xzf aexlo.crate
+          Rename-Item aexlo-0.3.0 aexlo
+          git -C aexlo init -q
+          git -C aexlo apply --whitespace=nowarn "$env:GITHUB_WORKSPACE\vfx\plugins-after\aexlo.patch"
+          if ($LASTEXITCODE) { throw 'o patch do aexlo nao aplicou' }
+          cargo build --release --locked --manifest-path vfx\plugins-after\Cargo.toml --target $env:TARGET --target-dir ponte
+          if ($LASTEXITCODE) { throw 'a ponte nao compilou' }
+          Copy-Item "ponte\$env:TARGET\release\effectcraft-helper-aex.exe" .
+
+      - name: Testar a ponte com plug-ins de verdade
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          # Exemplos livres do SDK do After, em Rust, compilados como .aex.
+          git init -q exemplos
+          git -C exemplos remote add origin https://github.com/virtualritz/after-effects.git
+          git -C exemplos fetch -q --depth 1 origin c2eb86609b293f046b18bc3e18e110dcc9ae9f17
+          git -C exemplos checkout -q FETCH_HEAD
+          New-Item -ItemType Directory -Force plugs, provas | Out-Null
+          foreach ($n in 'sdk_noise','gamma_table','convolutrix','resizer','checkout','paramarama','supervisor','transformer','color_grid','simulate','portable','histo_grid') {
+            cargo build --release --manifest-path exemplos\Cargo.toml -p $n --target-dir exemplos-alvo 2>&1 | Select-Object -Last 3
+            if (Test-Path "exemplos-alvo\release\$n.dll") { Copy-Item "exemplos-alvo\release\$n.dll" "plugs\$n.aex" } else { "NAO COMPILOU: $n" }
+          }
+          foreach ($p in Get-ChildItem plugs\*.aex) {
+            "=== $($p.Name)"
+            .\effectcraft-helper-aex.exe --testar $p.FullName "provas\$($p.BaseName).png"
+            "saida: $LASTEXITCODE"
+          }
+          "=== dentro do EffectCraft"
+          New-Item -ItemType Directory -Force "ec\target\$env:TARGET\release\helpers" | Out-Null
+          Copy-Item effectcraft-helper-aex.exe "ec\target\$env:TARGET\release\helpers\"
+          $cli = "ec\target\$env:TARGET\release\effectcraft-cli.exe"
+          Copy-Item vfx\plugins-after\teste.jsonl teste-aex.jsonl
+          & $cli run --commands teste-aex.jsonl --empty --json
+          "saida: $LASTEXITCODE"
+          Get-ChildItem provas
+
+      - uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: provas-dos-plugins
+          path: provas
+          retention-days: 14
+
       - name: Publicar
         shell: pwsh
         env:
@@ -99,5 +153,7 @@ jobs:
           $msg = (git -C vfx log -1 --pretty=%s) -join "`n"
           $notes = "$msg`n`nPara instalar ou atualizar: de dois cliques em INSTALAR-EFFECTCRAFT.bat."
           # --latest=false: a versao 'latest' deste repositorio continua sendo a do PhotoCraft.
-          gh release create $tag EffectCraft-VFX.exe effectcraft-cli.exe INSTALAR-EFFECTCRAFT.bat --repo "${{ github.repository }}" --target effectcraft-vfx --title "EffectCraft (VFX Roblox) $tag" --notes $notes --latest=false
+          $arquivos = @('EffectCraft-VFX.exe', 'effectcraft-cli.exe', 'INSTALAR-EFFECTCRAFT.bat')
+          if (Test-Path effectcraft-helper-aex.exe) { $arquivos += 'effectcraft-helper-aex.exe' }
+          gh release create $tag @arquivos --repo "${{ github.repository }}" --target effectcraft-vfx --title "EffectCraft (VFX Roblox) $tag" --notes $notes --latest=false
           if ($LASTEXITCODE) { throw 'falhou publicar' }

@@ -37,11 +37,19 @@ O [EffectCraft](https://github.com/storytold/effectcraft) com ferramentas para c
   cilindro ou modelo importado; Tile e Offset repetem e fazem correr. Cone e cilindro podem abrir as pontas.
 - **Pedir por conversa**: Copiar o guia, colar no Claude com o pedido, colar a resposta e clicar em Montar.
 - **Agilizar**: Trocar Paleta (12 elementos), Sortear Variacao, Mudar a Vida, Importar Flipbook, Impact Frames no Golpe.
-- **48 aulas do zero**, dentro do app: 21 desenhos, 14 efeitos inteiros e 13 projetos, comecando da tela vazia e so com as
+- **51 aulas do zero**, dentro do app: 21 desenhos, 14 efeitos inteiros e 16 projetos, comecando da tela vazia e so com as
   ferramentas do After. Uma janelinha acende onde clicar, mostra o que deve aparecer, marca cada numero quando ele esta
   certo e, se quiser, faz o passo no seu lugar. Painel VFX Roblox > Aulas.
 - **Contorno de Energia** (fio aceso em volta de texto, forma ou mascara, com ruido e tremor) e **Brilho Profundo**
-  (luz com a queda de uma luz de verdade), feitos do zero: o que o pessoal costuma buscar em plug-ins pagos.
+  (luz com a queda de uma luz de verdade, com raio, exposicao, limiar, gama, proporcao, aberracao, tinta e tirar o fundo
+  preto), feitos do zero: o que o pessoal costuma buscar em plug-ins pagos.
+- **Kit de katana**: tres projetos inteiros, Swing, Parry e Critico com o kanji.
+- **Efeitos mais perto do After Effects**: Glow, Roughen Edges, Wave Warp, Advanced Lightning, Lens Flare, Radio Waves,
+  CC Star Burst, CC Radial Fast Blur, Simple Choker, Cell Pattern, Particle World e Particle Systems II, Fractal e outros,
+  comparados com imagens do After; e os valores padrao de uns 57 efeitos conferidos em arquivos dele.
+- **Busca (Ctrl+Shift+Espaco)** acha o efeito por qualquer nome, tambem o do plug-in que ele substitui.
+- **Plug-ins do After (.aex)**, experimental: Effect > Load After Effects Plug-in (.aex)... Um programa separado abre o
+  plug-in de verdade; se ele travar, o EffectCraft continua aberto. Ver `plugins-after/LEIA.md`.
 - Mais 6 aulas de conceito e 11 efeitos prontos para desmontar.
 
 O resto funciona como o After Effects. Alem do Roblox, este branch completa o que faltava:
@@ -57,8 +65,9 @@ Fica ao lado do EffectCraft oficial, sem substituir.
 
 ## Como funciona
 
-- `vfx-roblox.patch`: as mudancas, aplicadas sobre o EffectCraft `v0.27.0-rc.1`
-  (`13b21e95673db37e5d3dd256c9efafa89db4f28b`).
+- `vfx-roblox.patch`: as mudancas, aplicadas sobre o EffectCraft `v0.27.1`
+  (`7433b23e9f4ece53980562fef60f70aad2bc90f5`).
+- `plugins-after/`: a ponte dos plug-ins `.aex`, sobre a biblioteca livre aexlo (MIT).
 - `.github/workflows/effectcraft.yml`: a cada mudanca aqui, o GitHub compila para Windows e publica a Release.
 
 O app nao fala com o Roblox: grava arquivos ou, so quando voce clica em Mandar para o Studio, entrega o efeito

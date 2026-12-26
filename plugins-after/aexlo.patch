@@ -1,0 +1,125 @@
+diff --git a/src/core/in_data.rs b/src/core/in_data.rs
+index 04f0008..2bbd57e 100644
+--- a/src/core/in_data.rs
++++ b/src/core/in_data.rs
+@@ -152,6 +152,27 @@ impl RenderContext {
+ 		self.time_scale = time_scale;
+ 	}
+ 
++	/// Render at `scale` buffer pixels per layer pixel: `width`/`height` go back to
++	/// describing the full-size layer, and plugins scale distances by `downsample_x/y`.
++	pub fn set_preview_scale(&mut self, scale: f64, buffer: (i32, i32)) {
++		let whole = (scale - 1.0).abs() < 1e-6 || !(scale > 0.0) || !scale.is_finite();
++		let (num, den) = if whole {
++			(1, 1)
++		} else {
++			// Exact for the usual 1/2, 1/3 and 1/4; thousandths otherwise.
++			(2..=8)
++				.find(|d| (scale * f64::from(*d) - 1.0).abs() < 1e-6)
++				.map_or(((scale * 1000.0).round().max(1.0) as i32, 1000), |d| (1, d as u32))
++		};
++		self.downsample_x = PF_RationalScale { num, den };
++		self.downsample_y = PF_RationalScale { num, den };
++		self.set_size(buffer.0, buffer.1);
++		if !whole {
++			self.width = (f64::from(buffer.0) / scale).round() as A_long;
++			self.height = (f64::from(buffer.1) / scale).round() as A_long;
++		}
++	}
++
+ 	/// Set the frame size and cover it entirely with `extent_hint`.
+ 	pub fn set_size(&mut self, width: i32, height: i32) {
+ 		self.width = width;
+diff --git a/src/host/smart_render.rs b/src/host/smart_render.rs
+index fb89e7d..a030174 100644
+--- a/src/host/smart_render.rs
++++ b/src/host/smart_render.rs
+@@ -230,6 +230,18 @@ pub(crate) struct SmartRenderData {
+ }
+ 
+ impl SmartRenderData {
++	/// The largest rectangle the last pre-render declared, if it declared one.
++	pub fn declared_bounds(&self) -> Option<[i32; 4]> {
++		let (r, m) = (&self.pre_output.result_rect, &self.pre_output.max_result_rect);
++		let some = |r: &PF_Rect| r.right > r.left && r.bottom > r.top;
++		let rect = |r: &PF_Rect| [r.left, r.top, r.right, r.bottom].map(|v| v as i32);
++		match (some(r), some(m)) {
++			(_, true) => Some(rect(m)),
++			(true, false) => Some(rect(r)),
++			_ => None,
++		}
++	}
++
+ 	/// Creates a new SmartRenderData with default values.
+ 	pub fn new() -> Self {
+ 		Self {
+diff --git a/src/instance/params.rs b/src/instance/params.rs
+index bebe3e3..4b87bad 100644
+--- a/src/instance/params.rs
++++ b/src/instance/params.rs
+@@ -217,6 +217,29 @@ impl PluginInstance {
+ 		(min != max).then_some((min, max))
+ 	}
+ 
++	/// The values the parameter accepts `(min, max)`, wider than
++	/// [`Self::param_slider_range`], for the slider-like types.
++	pub fn param_valid_range(&self, index: usize) -> Option<(f64, f64)> {
++		let param = self.params.get(index)?;
++		// SAFETY: the union variant is selected based on `param_type`, as in `get_param`.
++		let (min, max) = unsafe {
++			match param.param_type {
++				t if t == PF_Param_FLOAT_SLIDER as PF_ParamType => {
++					(param.u.fs_d.valid_min as f64, param.u.fs_d.valid_max as f64)
++				}
++				t if t == PF_Param_SLIDER as PF_ParamType => {
++					(param.u.sd.valid_min as f64, param.u.sd.valid_max as f64)
++				}
++				t if t == PF_Param_FIX_SLIDER as PF_ParamType => (
++					utils::fixed16_to_f32(param.u.fd.valid_min) as f64,
++					utils::fixed16_to_f32(param.u.fd.valid_max) as f64,
++				),
++				_ => return None,
++			}
++		};
++		(min < max).then_some((min, max))
++	}
++
+ 	/// The choice labels of a `Popup` parameter, in selection order (the 1-based
+ 	/// [`ParamValue::Popup`] value indexes into this list).
+ 	///
+diff --git a/src/instance/render.rs b/src/instance/render.rs
+index 5771cb6..84cf656 100644
+--- a/src/instance/render.rs
++++ b/src/instance/render.rs
+@@ -558,6 +558,31 @@ impl PluginInstance {
+ 		self.smart_render_data.set_output_rect(width as i32, height as i32);
+ 	}
+ 
++	/// Tell the plugin it renders a preview at `scale` buffer pixels per layer pixel
++	/// (`in_data.downsample_x/y`), `1.0` for full resolution. Call it after
++	/// [`Self::set_input_layer`], whose layer is already at the preview size.
++	pub fn set_preview_scale(&mut self, scale: f64) {
++		let (w, h) = self.input_size();
++		self.render_context.set_preview_scale(scale, (w as i32, h as i32));
++	}
++
++	/// How far the plugin draws for the current frame, `[left, top, right, bottom]` in
++	/// input-layer pixels, from its `PF_Cmd_SMART_PRE_RENDER`. `None` for a plugin without
++	/// smart render, which does not say.
++	///
++	/// # Errors
++	/// [`AexloError::PluginExecutionFailed`] if the plugin rejects the command.
++	pub fn frame_bounds(&mut self) -> Result<Option<[i32; 4]>> {
++		if !self.supports_smart_render() {
++			return Ok(None);
++		}
++		let declared = self.render_pre();
++		let bounds = self.smart_render_data.declared_bounds();
++		self.dispose_pre_render();
++		self.end_output_guard();
++		declared.map(|()| bounds)
++	}
++
+ 	/// Set the time the next commands operate on (e.g. `Time::frame(n, 30)` for
+ 	/// frame `n` of a 30 fps comp).
+ 	///

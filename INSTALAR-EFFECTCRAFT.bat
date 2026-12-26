@@ -14,6 +14,7 @@ $Repo   = '__REPO__'
 $AppDir = Join-Path $env:LOCALAPPDATA 'EffectCraft-VFX\app'
 $Exe    = Join-Path $AppDir 'EffectCraft-VFX.exe'
 $Cli    = Join-Path $AppDir 'effectcraft-cli.exe'
+$Ponte  = Join-Path $AppDir 'helpers\effectcraft-helper-aex.exe'
 $Stamp  = Join-Path $AppDir 'versao.txt'
 try {
   Write-Host 'EffectCraft (VFX Roblox) - instalar / atualizar' -ForegroundColor Yellow
@@ -22,6 +23,7 @@ try {
   if (-not $rel) { throw 'Ainda nao ha uma versao pronta. Tente daqui a pouco.' }
   $a1 = $rel.assets | Where-Object { $_.name -eq 'EffectCraft-VFX.exe' } | Select-Object -First 1
   $a2 = $rel.assets | Where-Object { $_.name -eq 'effectcraft-cli.exe' } | Select-Object -First 1
+  $a3 = $rel.assets | Where-Object { $_.name -eq 'effectcraft-helper-aex.exe' } | Select-Object -First 1
   if (-not $a1) { throw 'A versao mais nova ainda nao tem o EffectCraft-VFX.exe.' }
   $have = ''
   if ((Test-Path $Exe) -and (Test-Path $Stamp)) { $have = (Get-Content $Stamp -Raw).Trim() }
@@ -32,7 +34,8 @@ try {
       Read-Host 'Feche o EffectCraft (VFX) e aperte Enter' | Out-Null
     }
     New-Item -ItemType Directory -Force -Path $AppDir | Out-Null
-    foreach ($p in @(@($a1, $Exe), @($a2, $Cli))) {
+    New-Item -ItemType Directory -Force -Path (Split-Path $Ponte) | Out-Null
+    foreach ($p in @(@($a1, $Exe), @($a2, $Cli), @($a3, $Ponte))) {
       if (-not $p[0]) { continue }
       Write-Host "Baixando $($p[0].name) ($([Math]::Round($p[0].size / 1MB)) MB)..."
       $tmp = "$($p[1]).baixando"

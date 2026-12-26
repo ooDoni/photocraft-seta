@@ -1,0 +1,21 @@
+{"command": "effect.helpers.load", "params": {"path": "plugs"}}
+{"command": "effect.helpers.list", "params": {}}
+{"command": "comp.new", "params": {"name": "Prova", "width": 480, "height": 270, "fps": 30, "duration": 2}}
+{"command": "layer.newSolid", "params": {"name": "ADBE_SDK_Noise", "color": "#d08030", "width": 240, "height": 160}}
+{"command": "effect.apply", "params": {"effect": "aex.ADBE_SDK_Noise"}}
+{"command": "comp.saveFrameAs", "params": {"path": "provas/app-ADBE_SDK_Noise.png"}}
+{"command": "layer.newSolid", "params": {"name": "ADBE_Gamma", "color": "#d08030", "width": 240, "height": 160}}
+{"command": "effect.apply", "params": {"effect": "aex.ADBE_Gamma"}}
+{"command": "comp.saveFrameAs", "params": {"path": "provas/app-ADBE_Gamma.png"}}
+{"command": "layer.newSolid", "params": {"name": "ADBE_Resizer", "color": "#d08030", "width": 240, "height": 160}}
+{"command": "effect.apply", "params": {"effect": "aex.ADBE_Resizer"}}
+{"command": "comp.saveFrameAs", "params": {"path": "provas/app-ADBE_Resizer.png"}}
+{"command": "layer.newSolid", "params": {"name": "ADBE_Convolutrix", "color": "#d08030", "width": 240, "height": 160}}
+{"command": "effect.apply", "params": {"effect": "aex.ADBE_Convolutrix"}}
+{"command": "comp.saveFrameAs", "params": {"path": "provas/app-ADBE_Convolutrix.png"}}
+{"command": "layer.newSolid", "params": {"name": "ADBE_ColorGrid", "color": "#d08030", "width": 240, "height": 160}}
+{"command": "effect.apply", "params": {"effect": "aex.ADBE_ColorGrid"}}
+{"command": "comp.saveFrameAs", "params": {"path": "provas/app-ADBE_ColorGrid.png"}}
+{"command": "layer.newSolid", "params": {"name": "ADBE_Paramarama", "color": "#d08030", "width": 240, "height": 160}}
+{"command": "effect.apply", "params": {"effect": "aex.ADBE_Paramarama"}}
+{"command": "comp.saveFrameAs", "params": {"path": "provas/app-ADBE_Paramarama.png"}}
