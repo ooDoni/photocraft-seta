@@ -3,6 +3,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 
 use aexlo::{Depth8, Depth16, Depth32, Host, Layer, ParamKind, ParamValue, Pixel, PixelDepth, PixelDepthKind, PluginInstance, Time};
 use effectcraft_effects::plugin::{EffectPlugin, PluginFrame, PluginHost, PluginManifest, PluginParamKind, PluginParams};
@@ -26,6 +27,12 @@ thread_local! {
     /// O After usa cada plug-in sempre da mesma linha de execução; o ajudante só tem uma.
     static VIVOS: RefCell<HashMap<(PathBuf, u64), Vivo>> = RefCell::new(HashMap::new());
     static RELOGIO: RefCell<u64> = const { RefCell::new(0) };
+}
+
+/// Fecha todas as cópias abertas (antes de o programa terminar).
+pub fn fecha_tudo() {
+    let todos = VIVOS.with_borrow_mut(std::mem::take);
+    drop(todos);
 }
 
 /// O efeito `instancia` saiu do projeto.
@@ -151,7 +158,7 @@ impl Vivo {
 
     /// Aperta os botões que acabaram de ser ligados. Num efeito recém-aberto nada é apertado:
     /// reabrir um projeto não pode abrir janelas.
-    fn aperta(&mut self, ficha: &Ficha, params: &PluginParams) {
+    fn aperta(&mut self, caminho: &Path, ficha: &Ficha, params: &PluginParams) {
         let novo = self.botoes.is_empty();
         let mut apertar = vec![];
         let opcoes = ficha.manifest.params.iter().any(|p| p.id == OPCOES).then(|| (OPCOES.to_string(), 0));
@@ -163,7 +170,13 @@ impl Vivo {
             }
         }
         for i in apertar {
-            let r = if i == 0 { self.fx.do_dialog().map(|_| ()) } else { self.fx.user_changed_param(i) };
+            // A janela de opções (licença, sobre) abre num processo à parte: aberta aqui, ela
+            // seguraria o render até o EffectCraft desistir do ajudante.
+            let r = if i == 0 {
+                crate::comando().and_then(|mut c| c.arg("--abrir").arg(caminho).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(|_| ()).map_err(|e| e.to_string()))
+            } else {
+                self.fx.user_changed_param(i).map_err(erro)
+            };
             if let Err(e) = r {
                 eprintln!("botão do plug-in: {e}");
             }
@@ -234,7 +247,7 @@ impl Aex {
         let mut saida = vec![[0.0; 4]; pedido.pixels.len()];
         self.com(host.map_or(0, |h| h.instance_key()), frame.width, frame.height, |v| {
             v.prepara(&self.ficha, params, &pedido)?;
-            v.aperta(&self.ficha, params);
+            v.aperta(&self.caminho, &self.ficha, params);
             v.fx.render_frame().map_err(erro)?;
             v.saida(&mut saida)
         })?;
@@ -285,5 +298,69 @@ pub fn janela(caminho: &Path) -> Result<(), String> {
     if !v.fx.has_options_button() {
         return Err("este plug-in não tem janela de opções; os botões dele aparecem nos controles do efeito".into());
     }
-    v.fx.do_dialog().map_err(erro).map(|m| println!("{m}"))
+    let r = v.fx.do_dialog().map_err(erro).map(|m| println!("{m}"));
+    espera_as_janelas();
+    r
+}
+
+/// Algumas janelas não são modais: o plug-in devolve o controle e elas continuam abertas, à
+/// espera de quem entregue as mensagens do Windows. Fica aqui até a última fechar.
+#[cfg(windows)]
+fn espera_as_janelas() {
+    use windows_sys::Win32::Foundation::{HWND, LPARAM};
+    use windows_sys::Win32::System::Console::GetConsoleWindow;
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        DispatchMessageW, EnumWindows, GetWindowThreadProcessId, IsWindowVisible, MSG, PM_REMOVE, PeekMessageW, TranslateMessage,
+    };
+    unsafe extern "system" fn conta(janela: HWND, n: LPARAM) -> i32 {
+        let mut dono = 0;
+        // SAFETY: `janela` vem do EnumWindows, e `n` é o contador de quem chamou, vivo até o fim.
+        unsafe {
+            GetWindowThreadProcessId(janela, &mut dono);
+            if dono == GetCurrentProcessId() && IsWindowVisible(janela) != 0 && janela != GetConsoleWindow() {
+                *(n as *mut i32) += 1;
+            }
+        }
+        1
+    }
+    let mut vazio = 0;
+    while vazio < 60 {
+        let mut n = 0i32;
+        // SAFETY: chamadas comuns da API do Windows, na linha de execução que abriu o plug-in.
+        unsafe {
+            let mut msg: MSG = std::mem::zeroed();
+            while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            EnumWindows(Some(conta), &raw mut n as LPARAM);
+        }
+        vazio = if n == 0 { vazio + 1 } else { 0 };
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    }
+}
+
+#[cfg(not(windows))]
+fn espera_as_janelas() {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A ida e volta não muda a imagem, nem a transparência parcial e a luz acima de 1.
+    #[test]
+    fn imagem_vai_e_volta() {
+        let px = [[0.2, 0.1, 0.05, 0.5], [1.0, 1.0, 1.0, 1.0], [0.0; 4], [3.0, 0.5, 0.25, 1.0]];
+        let mut fim = [[9.0; 4]; 4];
+        do_after(&para_o_after::<Depth32>(&px), &mut fim);
+        for (a, b) in px.iter().zip(&fim) {
+            assert!(a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-6), "{a:?} {b:?}");
+        }
+        // Em 8 bits a diferença cabe num degrau, e a luz acima de 1 é cortada, como no After.
+        do_after(&para_o_after::<Depth8>(&px[..3]), &mut fim[..3]);
+        for (a, b) in px[..3].iter().zip(&fim) {
+            assert!(a.iter().zip(b).all(|(x, y)| (x - y).abs() < 0.005), "{a:?} {b:?}");
+        }
+    }
 }

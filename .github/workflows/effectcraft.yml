@@ -116,7 +116,7 @@ jobs:
           git -C exemplos fetch -q --depth 1 origin c2eb86609b293f046b18bc3e18e110dcc9ae9f17
           git -C exemplos checkout -q FETCH_HEAD
           New-Item -ItemType Directory -Force plugs, provas | Out-Null
-          foreach ($n in 'sdk_noise','gamma_table','convolutrix','resizer','checkout','paramarama','supervisor','transformer','color_grid','simulate','portable','histo_grid') {
+          foreach ($n in 'sdk_noise','gammatable','convolutrix','resizer','checkout','paramarama','supervisor','transformer','colorgrid','portable','histogrid') {
             cargo build --release --manifest-path exemplos\Cargo.toml -p $n --target-dir exemplos-alvo 2>&1 | Select-Object -Last 3
             if (Test-Path "exemplos-alvo\release\$n.dll") { Copy-Item "exemplos-alvo\release\$n.dll" "plugs\$n.aex" } else { "NAO COMPILOU: $n" }
           }
@@ -132,7 +132,25 @@ jobs:
           Copy-Item vfx\plugins-after\teste.jsonl teste-aex.jsonl
           & $cli run --commands teste-aex.jsonl --empty --json
           "saida: $LASTEXITCODE"
-          Get-ChildItem provas
+          # Uma folha com todas as imagens, escrita no registro para dar para olhar de fora.
+          Add-Type -AssemblyName System.Drawing
+          $fotos = @(Get-ChildItem provas\*.png | Sort-Object Name)
+          $linhas = [Math]::Ceiling($fotos.Count / 4)
+          $folha = New-Object System.Drawing.Bitmap 1280, ([int]$linhas * 180)
+          $g = [System.Drawing.Graphics]::FromImage($folha)
+          $g.Clear([System.Drawing.Color]::FromArgb(60, 60, 70))
+          $fonte = New-Object System.Drawing.Font 'Arial', 9
+          for ($i = 0; $i -lt $fotos.Count; $i++) {
+            $im = [System.Drawing.Image]::FromFile($fotos[$i].FullName)
+            $x = ($i % 4) * 320; $y = [Math]::Floor($i / 4) * 180
+            $g.DrawImage($im, $x, $y, 320, 180)
+            $g.DrawString($fotos[$i].BaseName, $fonte, [System.Drawing.Brushes]::Yellow, $x + 3, $y + 3)
+            $im.Dispose()
+          }
+          $folha.Save("$PWD\folha.jpg", [System.Drawing.Imaging.ImageFormat]::Jpeg)
+          $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\folha.jpg"))
+          for ($i = 0; $i -lt $b64.Length; $i += 4000) { 'FOLHA ' + $b64.Substring($i, [Math]::Min(4000, $b64.Length - $i)) }
+          exit 0
 
       - uses: actions/upload-artifact@v4
         continue-on-error: true

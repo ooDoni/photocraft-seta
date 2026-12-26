@@ -3,7 +3,7 @@
 
 use std::io::Read;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use aexlo::{Host, OutFlags, ParamKind, ParamValue, Pipl, PluginInstance};
@@ -136,7 +136,10 @@ fn controle(fx: &PluginInstance, i: usize, tipo: ParamKind) -> Option<PluginPara
         ParamValue::Slider(v) => regua(f64::from(v), 0, true),
         ParamValue::Checkbox(b) => PluginParamKind::Checkbox { default: b },
         ParamValue::Popup(n) => {
-            let options = fx.param_choices(i)?;
+            // "(-" é a linha que separa grupos no menu do After, e "(" apaga um item: os lugares
+            // continuam contando.
+            let limpa = |(k, o): (usize, String)| if o.trim() == "(-" { "─".repeat(3 + k) } else { o.trim_start_matches('(').to_string() };
+            let options: Vec<String> = fx.param_choices(i)?.into_iter().enumerate().map(limpa).collect();
             let default = u32::try_from(n - 1).unwrap_or(0).min(options.len().saturating_sub(1) as u32);
             PluginParamKind::Popup { options, default }
         }
@@ -151,6 +154,18 @@ fn controle(fx: &PluginInstance, i: usize, tipo: ParamKind) -> Option<PluginPara
     })
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ids_aceitos_pelo_effectcraft() {
+        for (de, para) in [("ADBE SDK_Noise", "ADBE_SDK_Noise"), ("PE Deep Glow 2", "PE_Deep_Glow_2"), (" ação! ", "a__o")] {
+            assert_eq!(id_limpo(de), para);
+        }
+    }
+}
+
 /// `--descrever`: a ficha numa linha marcada, para o processo que pediu.
 pub fn imprime(caminho: &Path) -> Result<(), String> {
     let f = de(caminho)?;
@@ -160,8 +175,7 @@ pub fn imprime(caminho: &Path) -> Result<(), String> {
 
 /// Lê a ficha num processo à parte: um plug-in que quebra ao abrir vira um erro só dele.
 pub fn em_outro_processo(caminho: &Path) -> Result<Ficha, String> {
-    let eu = std::env::current_exe().map_err(|e| e.to_string())?;
-    let mut filho = Command::new(eu)
+    let mut filho = crate::comando()?
         .arg("--descrever")
         .arg(caminho)
         .stdin(Stdio::null())

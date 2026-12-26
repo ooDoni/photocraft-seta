@@ -158,6 +158,20 @@ fn lembra(p: &Path) {
     }
 }
 
+/// Este mesmo programa, em outro processo e sem abrir uma janela preta de console.
+fn comando() -> Result<std::process::Command, String> {
+    let mut c = std::process::Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        c.creation_flags(CREATE_NO_WINDOW);
+    }
+    // No Linux o `mut` sobra.
+    let _ = &mut c;
+    Ok(c)
+}
+
 fn main() {
     // A placa de vídeo só entra se pedirem: a CUDA que os plug-ins usam não aceita placas antigas,
     // e o caminho pelo processador existe em todos.
@@ -174,6 +188,8 @@ fn main() {
         ["--ficha", p] => ficha::de(Path::new(p)).and_then(|f: Ficha| serde_json::to_string_pretty(&f).map_err(|e| e.to_string())).map(|t| println!("{t}")),
         _ => serve(&mut Ponte { prontos: HashMap::new() }),
     };
+    // Fecha os plug-ins enquanto tudo deles ainda existe.
+    aex::fecha_tudo();
     if let Err(m) = r {
         eprintln!("effectcraft-helper-aex: {m}");
         std::process::exit(1);
