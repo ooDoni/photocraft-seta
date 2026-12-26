@@ -45,7 +45,8 @@ O [EffectCraft](https://github.com/storytold/effectcraft) com ferramentas para c
   preto), feitos do zero: o que o pessoal costuma buscar em plug-ins pagos.
 - **Kit de katana**: tres projetos inteiros, Swing, Parry e Critico com o kanji.
 - **Efeitos mais perto do After Effects**: Glow, Roughen Edges, Wave Warp, Advanced Lightning, Lens Flare, Radio Waves,
-  CC Star Burst, CC Radial Fast Blur, Simple Choker, Cell Pattern, Particle World e Particle Systems II, Fractal e outros,
+  CC Star Burst, CC Radial Fast Blur, CC Lens, CC HexTile, CC Grid Wipe, CC Light Wipe, Simple Choker, Cell Pattern,
+  Particle World e Particle Systems II, Fractal e outros,
   comparados com imagens do After; e os valores padrao de uns 57 efeitos conferidos em arquivos dele.
 - **Busca (Ctrl+Shift+Espaco)** acha o efeito por qualquer nome, tambem o do plug-in que ele substitui.
 - **Plug-ins do After (.aex)**, experimental: Effect > Load After Effects Plug-in (.aex)... Um programa separado abre o

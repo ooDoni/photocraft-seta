@@ -2910,7 +2910,7 @@ index ee906ad65..09404b78e 100644
      fn corner_pin_draws_outside_the_layer_rectangle() {
          // A 20×10 layer pinned to a quad that lies entirely right of and below it.
 diff --git a/crates/effects/src/distort2.rs b/crates/effects/src/distort2.rs
-index e278093ce..c984d75a9 100644
+index e278093ce..825c8009e 100644
 --- a/crates/effects/src/distort2.rs
 +++ b/crates/effects/src/distort2.rs
 @@ -20,8 +20,9 @@ use effectcraft_raster::{Image, Px};
@@ -3101,7 +3101,18 @@ index e278093ce..c984d75a9 100644
          }
          for (u, w) in cands.into_iter().flatten() {
              let (sx, sy) = to_src(u, w);
-@@ -827,13 +933,13 @@ pub fn specs() -> Vec<EffectSpec> {
+@@ -637,7 +743,9 @@ fn bend_it(ctx: &EffectCtx, mut b: Buf) -> Buf {
+ fn cc_lens(ctx: &EffectCtx, mut b: Buf) -> Buf {
+     let c = b.to_px(ctx.params.v2("center"));
+     let (_, _, lw, lh) = layer_rect(ctx, &b);
+-    let r = (ctx.params.f("size") / 100.0 * lw.max(lh) * 0.5).max(0.5);
++    // Size 50 (the default) is a lens as wide as the layer's shorter side (measured on After
++    // Effects in a 1920 × 1080 layer: 1086 px across).
++    let r = (ctx.params.f("size") / 100.0 * lw.min(lh)).max(0.5);
+     let k = 2f64.powf(ctx.params.f("convergence") / 50.0);
+     b.img = remap(&b.img, false, |x, y| {
+         let (dx, dy) = (x - c.0, y - c.1);
+@@ -827,13 +935,13 @@ pub fn specs() -> Vec<EffectSpec> {
              "Turbulent Displace",
              vec![
                  p("displacement", "Displacement", Value::Enum(0), popup(&TURBULENT_KINDS)),
@@ -3119,7 +3130,7 @@ index e278093ce..c984d75a9 100644
                  p("evolutionOptions/randomSeed", "Random Seed", num(0.0), slider(0.0, 100000.0, 0.0, 1000.0, 0)),
                  p("pinning", "Pinning", Value::Enum(1), popup(&TURBULENT_PINNING)),
                  p("resizeLayer", "Resize Layer", Value::Bool(false), ParamUi::Checkbox),
-@@ -841,6 +947,30 @@ pub fn specs() -> Vec<EffectSpec> {
+@@ -841,6 +949,30 @@ pub fn specs() -> Vec<EffectSpec> {
              ],
              turbulent_displace,
          ),
@@ -3150,7 +3161,7 @@ index e278093ce..c984d75a9 100644
          spec(
              "ec.distort.displacementmap",
              "Displacement Map",
-@@ -924,10 +1054,10 @@ pub fn specs() -> Vec<EffectSpec> {
+@@ -924,10 +1056,10 @@ pub fn specs() -> Vec<EffectSpec> {
              "Two-Point Bend",
              vec![
                  p("bend", "Bend", num(0.0), ParamUi::Angle),
@@ -3165,7 +3176,7 @@ index e278093ce..c984d75a9 100644
              ],
              bend_it,
          ),
-@@ -1063,6 +1193,36 @@ mod tests {
+@@ -1063,6 +1195,36 @@ mod tests {
          assert!((0..4).all(|i| (a[i] - b2[i]).abs() < 1e-5), "{a:?} vs {b2:?}");
      }
  
@@ -3202,7 +3213,7 @@ index e278093ce..c984d75a9 100644
      #[test]
      fn mesh_warp_empty_and_zero_are_identity() {
          let img = test_img(32, 24);
-@@ -1180,13 +1340,13 @@ mod tests {
+@@ -1180,13 +1342,13 @@ mod tests {
      }
  
      /// #3469: Amount's hard range is After Effects' recorded valid range, -10000..10000; the
@@ -4402,7 +4413,7 @@ index bf6238a12..0158b5214 100644
              let d = (u * u + v * v).max(1e-12);
              u = u / d + post.0;
 diff --git a/crates/effects/src/generate3/registry.rs b/crates/effects/src/generate3/registry.rs
-index c273091a3..df2b4ca3c 100644
+index c273091a3..16fadacf6 100644
 --- a/crates/effects/src/generate3/registry.rs
 +++ b/crates/effects/src/generate3/registry.rs
 @@ -189,7 +189,7 @@ pub fn specs() -> Vec<EffectSpec> {
@@ -4414,6 +4425,33 @@ index c273091a3..df2b4ca3c 100644
                  p("wobbleWidth", "Wobble Width", num(0.0), slider(0.0, 1000.0, 0.0, 100.0, 1)),
                  p("wobbleHeight", "Wobble Height", num(0.0), slider(0.0, 1000.0, 0.0, 100.0, 1)),
                  p("wobbleSpeed", "Wobble Speed", num(1.0), slider(-100.0, 100.0, -10.0, 10.0, 2)),
+@@ -240,8 +240,8 @@ pub fn specs() -> Vec<EffectSpec> {
+                 p("audioOffset", "Audio Offset (milliseconds)", num(0.0), slider(-30000.0, 30000.0, -1000.0, 1000.0, 1)),
+                 p("thickness", "Thickness", num(3.0), slider(0.0, 1000.0, 0.0, 50.0, 2)),
+                 p("softness", "Softness", num(50.0), pct()),
+-                p("insideColor", "Inside Color", col(1.0, 1.0, 1.0), ParamUi::Color),
+-                p("outsideColor", "Outside Color", col(0.2, 0.4, 1.0), ParamUi::Color),
++                p("insideColor", "Inside Color", col(1.0, 0.745, 0.98), ParamUi::Color),
++                p("outsideColor", "Outside Color", col(0.9, 0.2, 0.7), ParamUi::Color),
+                 check("blendOverlappingColors", "Blend Overlapping Colors", true),
+                 p("hueInterpolation", "Hue Interpolation", num(0.0), ang()),
+                 check("dynamicHuePhase", "Dynamic Hue Phase", false),
+@@ -266,11 +266,11 @@ pub fn specs() -> Vec<EffectSpec> {
+                 p("maximumHeight", "Maximum Height", num(100.0), slider(0.0, 10000.0, 0.0, 500.0, 1)),
+                 p("audioDuration", "Audio Duration (milliseconds)", num(200.0), slider(1.0, 30000.0, 1.0, 1000.0, 1)),
+                 p("audioOffset", "Audio Offset (milliseconds)", num(0.0), slider(-30000.0, 30000.0, -1000.0, 1000.0, 1)),
+-                p("thickness", "Thickness", num(2.0), slider(0.0, 1000.0, 0.0, 50.0, 2)),
+-                p("softness", "Softness", num(10.0), pct()),
++                p("thickness", "Thickness", num(3.0), slider(0.0, 1000.0, 0.0, 50.0, 2)),
++                p("softness", "Softness", num(50.0), pct()),
+                 p("randomSeed", "Random Seed (Analog)", num(1.0), slider(1.0, 10000.0, 1.0, 100.0, 0)),
+-                p("insideColor", "Inside Color", col(1.0, 1.0, 1.0), ParamUi::Color),
+-                p("outsideColor", "Outside Color", col(0.2, 0.4, 1.0), ParamUi::Color),
++                p("insideColor", "Inside Color", col(1.0, 0.745, 0.98), ParamUi::Color),
++                p("outsideColor", "Outside Color", col(0.9, 0.2, 0.7), ParamUi::Color),
+                 p("waveformOptions", "Waveform Options", Value::Enum(0), popup(&["Mono", "Left", "Right"])),
+                 p("displayOptions", "Display Options", Value::Enum(1), display()),
+                 check("compositeOnOriginal", "Composite On Original", false),
 diff --git a/crates/effects/src/generate3/tests.rs b/crates/effects/src/generate3/tests.rs
 index a270e6c43..92b2a50cc 100644
 --- a/crates/effects/src/generate3/tests.rs
@@ -4431,7 +4469,7 @@ index a270e6c43..92b2a50cc 100644
  
  /// #2980: Brush Size of Write-on and Stroke goes up to 200 px as in After Effects (read back from
 diff --git a/crates/effects/src/lib.rs b/crates/effects/src/lib.rs
-index a454b9507..b10a35c4d 100644
+index a454b9507..32f269095 100644
 --- a/crates/effects/src/lib.rs
 +++ b/crates/effects/src/lib.rs
 @@ -21,6 +21,7 @@ mod channel3d;
@@ -4485,6 +4523,15 @@ index a454b9507..b10a35c4d 100644
  pub use generate3::{
      Coverage, EyedropperSample, MarksPlan, PaintPlan, Seg, eyedropper_color, marks_plan, paint_bucket_region, paint_plan, plan_reads_pixels, poly_segs,
      scribble_style,
+@@ -121,7 +126,7 @@ pub use generate3::{
+ pub use keying::primary as key_primary;
+ pub use noise::{GrainLook, MEDIAN_MAX_RADIUS};
+ pub use textfx::{BoltPlan, TextLook, TextPass, bolt_plan, glyph_strokes, text_passes};
+-pub use transition::{GridWipe, max_corner_dist, place_layer};
++pub use transition::{GridWipe, WIPE_LIGHT, WIPE_LIGHT_FALL, max_corner_dist, place_layer};
+ pub use vr::eyes as vr_eyes;
+ // effectcraft-gpu fx_noise.
+ pub use generate::LATTICE_COORDINATE_MAX;
 @@ -174,6 +179,9 @@ pub const CATEGORIES: &[&str] = &[
      "Time",
      "Transition",
@@ -11810,6 +11857,30 @@ index 3c4ea4d87..fb30858b7 100644
      }
  
      #[test]
+diff --git a/crates/effects/src/stylize3.rs b/crates/effects/src/stylize3.rs
+index db3005e47..2d20211ff 100644
+--- a/crates/effects/src/stylize3.rs
++++ b/crates/effects/src/stylize3.rs
+@@ -414,7 +414,9 @@ pub struct HexTile {
+ impl HexTile {
+     /// No image pixels are read; only buffer geometry and parameters are used.
+     pub fn new(ctx: &EffectCtx, b: &Buf) -> Self {
+-        let r = (ctx.params.f("radius") * b.scale).max(0.5);
++        // Radius is the distance from the centre to a side, and the hexagons lie on a flat side
++        // (measured on After Effects' defaults: tiles 86 px apart in x, 99 px in y at Radius 50).
++        let r = (ctx.params.f("radius") * b.scale * 2.0 / 3f64.sqrt()).max(0.5);
+         let c = b.to_px(ctx.params.v2("center"));
+         let rot = ctx.params.f("rotate").to_radians();
+         let (sn, cs) = rot.sin_cos();
+@@ -431,7 +433,7 @@ impl HexTile {
+         let (dx, dy) = (x as f64 + 0.5 - gx, y as f64 + 0.5 - gy);
+         // Into the rotated tiling frame.
+         let (u, v) = (dx * cs + dy * sn, -dx * sn + dy * cs);
+-        let ((hx, hy), (qi, ri)) = hex_cell(u, v, r);
++        let ((hy, hx), (qi, ri)) = hex_cell(v, u, r);
+         let (mut lu, lv) = (u - hx, v - hy);
+         let odd = (qi + ri).rem_euclid(2) == 1;
+         match mode {
 diff --git a/crates/effects/src/time_fx.rs b/crates/effects/src/time_fx.rs
 index 3dcd38406..14dff77cc 100644
 --- a/crates/effects/src/time_fx.rs
@@ -11833,10 +11904,80 @@ index 3dcd38406..14dff77cc 100644
              ],
              pixel_motion_blur,
 diff --git a/crates/effects/src/transition.rs b/crates/effects/src/transition.rs
-index c4fb58d01..f8d2b8010 100644
+index c4fb58d01..75f67ddbe 100644
 --- a/crates/effects/src/transition.rs
 +++ b/crates/effects/src/transition.rs
-@@ -605,7 +605,7 @@ pub fn specs() -> Vec<EffectSpec> {
+@@ -316,6 +316,11 @@ pub(crate) fn card_wipe_plan(ctx: &EffectCtx, b: &Buf) -> Option<PiecePlan> {
+     Some(PiecePlan { pieces, front: PieceTex::Layer, back })
+ }
+ 
++/// CC Grid Wipe: how much of the way to the farthest corner lies between a tile that starts to
++/// shrink and one that is gone (measured on an After Effects frame: gaps of 16 % of a tile 96 px
++/// from the centre, 6 % at 287 px and none past 410 px).
++const GRID_SPREAD: f64 = 1.75;
++
+ /// Double-precision grid geometry, shared with the GPU mask upload. A tiny
+ /// rounding error at a tile boundary can otherwise flip a fully opaque pixel.
+ pub struct GridWipe {
+@@ -363,15 +368,15 @@ impl GridWipe {
+             2 => dx.abs().max(dy.abs()),
+             _ => dx.hypot(dy),
+         };
+-        let spread = 0.25;
+         let (dx, dy) = (x as f64 + 0.5 - c.0, y as f64 + 0.5 - c.1);
+         let (qx, qy) = (dx * co + dy * s, -dx * s + dy * co);
+         let (cx, cy) = (((qx / cs).floor() + 0.5) * cs, ((qy / cs).floor() + 0.5) * cs);
+-        let mut o = (metric(cx, cy) / maxd).clamp(0.0, 1.0);
++        // The gaps between the tiles taper along their length, from the centre outwards.
++        let mut o = (metric(qx, qy) / maxd).clamp(0.0, 1.0);
+         if reverse {
+             o = 1.0 - o;
+         }
+-        let p = ((done * (1.0 + spread) - o) / spread).clamp(0.0, 1.0);
++        let p = ((done * (1.0 + GRID_SPREAD) - o) / GRID_SPREAD).clamp(0.0, 1.0);
+         if p <= 0.0 {
+             return 1.0;
+         }
+@@ -452,6 +457,11 @@ fn scale_wipe(ctx: &EffectCtx, mut b: Buf) -> Buf {
+     b
+ }
+ 
++/// CC Light Wipe's light at the hole's edge (Intensity 100), and how it falls with the distance from
++/// the centre: (edge / distance) ^ 0.72, over the whole layer. Measured on an After Effects frame.
++pub const WIPE_LIGHT: f32 = 1.17;
++pub const WIPE_LIGHT_FALL: f64 = 0.72;
++
+ fn light_wipe(ctx: &EffectCtx, mut b: Buf) -> Buf {
+     let done = completion(ctx);
+     if done <= 0.0 {
+@@ -475,7 +485,6 @@ fn light_wipe(ctx: &EffectCtx, mut b: Buf) -> Buf {
+     };
+     let maxd = max_corner_dist((b.img.width, b.img.height), c, metric);
+     let edge = if reverse { (1.0 - done) * maxd } else { done * maxd };
+-    let band = (maxd * 0.06).max(2.0);
+     let ramp = (done * 20.0).min(1.0) as f32 * ((1.0 - done) * 20.0).min(1.0) as f32;
+     b.img.rows_mut().for_each(|(y, row)| {
+         for (x, px) in row.iter_mut().enumerate() {
+@@ -485,14 +494,16 @@ fn light_wipe(ctx: &EffectCtx, mut b: Buf) -> Buf {
+                 *px = [0.0; 4];
+                 continue;
+             }
+-            let g = (-((m - edge) / band).powi(2)).exp() as f32 * intensity * ramp;
++            let near = if reverse { m / edge.max(1e-6) } else { edge / m.max(1e-6) };
++            let g = (WIPE_LIGHT * near.powf(WIPE_LIGHT_FALL) as f32 * intensity * ramp).min(1.0);
+             if g <= 0.0 {
+                 continue;
+             }
+             let (sc, a) = unpremul(*px);
+             let lc = if from_source { sc } else { [color[0], color[1], color[2]] };
++            // The light screens over the layer.
+             for i in 0..3 {
+-                px[i] += lc[i] * g * a;
++                px[i] += lc[i] * g * (a - px[i]).max(0.0);
+             }
+         }
+     });
+@@ -605,7 +616,7 @@ pub fn specs() -> Vec<EffectSpec> {
              vec![
                  cc_done(),
                  p("center", "Center", pt(0.5, 0.5), ParamUi::Point),
@@ -11845,6 +11986,24 @@ index c4fb58d01..f8d2b8010 100644
                  p("border", "Border", num(0.0), slider(0.0, 100.0, 0.0, 20.0, 1)),
                  p("tiles", "Tiles", num(10.0), slider(1.0, 500.0, 1.0, 50.0, 1)),
                  p("shape", "Shape", Value::Enum(1), popup(&["Doors", "Radial", "Rectangular"])),
+@@ -625,7 +636,7 @@ pub fn specs() -> Vec<EffectSpec> {
+             vec![
+                 p("stretch", "Stretch", num(0.0), slider(0.0, 1000.0, 0.0, 50.0, 2)),
+                 p("center", "Center", pt(0.5, 0.5), ParamUi::Point),
+-                p("direction", "Direction", num(90.0), ParamUi::Angle),
++                p("direction", "Direction", num(45.0), ParamUi::Angle),
+             ],
+             scale_wipe,
+         ),
+@@ -779,7 +790,7 @@ mod tests {
+     fn scale_wipe_smears_past_the_center_line() {
+         let img = ramp(40, 4);
+         assert_eq!(run("ec.transition.ccscalewipe", &img, &[]), img);
+-        let out = run("ec.transition.ccscalewipe", &img, &[("stretch", num(1000.0))]);
++        let out = run("ec.transition.ccscalewipe", &img, &[("stretch", num(1000.0)), ("direction", num(90.0))]);
+         // direction 90° → to the right of centre, everything samples (almost) the centre column.
+         assert_eq!(out.get(10, 1), img.get(10, 1));
+         let centre = img.get(20, 1)[0];
 diff --git a/crates/effects/src/util.rs b/crates/effects/src/util.rs
 index 94d40e9dd..c66c8d9b2 100644
 --- a/crates/effects/src/util.rs
@@ -11908,7 +12067,7 @@ index 596e797db..856f5b3de 100644
              ],
          ),
 diff --git a/crates/effects/tests/it/golden/gen.linux-x86_64.txt b/crates/effects/tests/it/golden/gen.linux-x86_64.txt
-index bfc4f12a2..5b0ec4219 100644
+index bfc4f12a2..75406d3c3 100644
 --- a/crates/effects/tests/it/golden/gen.linux-x86_64.txt
 +++ b/crates/effects/tests/it/golden/gen.linux-x86_64.txt
 @@ -18,54 +18,54 @@ ec.obsolete.lightning/2/32bpc/t0.4 0x551415572abb270a
@@ -12012,6 +12171,85 @@ index bfc4f12a2..5b0ec4219 100644
  ec.generate.vegas/0/8bpc/t0.4 0x5e58d44254e9101b
  ec.generate.vegas/0/8bpc/t1.3 0x5e58d44254e9101b
  ec.generate.vegas/0/32bpc/t0.4 0x2c6093dc655c6dbe
+@@ -174,42 +174,42 @@ ec.generate.eyedropperfill/2/32bpc/t0.4 0x500e27795935722a
+ ec.generate.eyedropperfill/2/32bpc/t1.3 0x500e27795935722a
+ ec.generate.eyedropperfill/2/32bpc/half/t0.4 0x480fd6a293c6597c
+ ec.generate.eyedropperfill/2/32bpc/half/t1.3 0x480fd6a293c6597c
+-ec.generate.audiospectrum/0/8bpc/t0.4 0x07be49f76890493c
+-ec.generate.audiospectrum/0/8bpc/t1.3 0xc0109e19c3958517
+-ec.generate.audiospectrum/0/32bpc/t0.4 0x24fe2e48cc432c1f
+-ec.generate.audiospectrum/0/32bpc/t1.3 0x9bdbf835e7d42f78
+-ec.generate.audiospectrum/0/32bpc/half/t0.4 0x445e16a81e313a40
+-ec.generate.audiospectrum/0/32bpc/half/t1.3 0x88849fde30e6b048
+-ec.generate.audiospectrum/1/8bpc/t0.4 0xf95a769e610688cc
+-ec.generate.audiospectrum/1/8bpc/t1.3 0x7df3a63a59a10c38
+-ec.generate.audiospectrum/1/32bpc/t0.4 0x53f3e442e240599b
+-ec.generate.audiospectrum/1/32bpc/t1.3 0x213066492a32f6a8
+-ec.generate.audiospectrum/1/32bpc/half/t0.4 0x38ceb79d523c7402
+-ec.generate.audiospectrum/1/32bpc/half/t1.3 0x7d63c37d260eb112
+-ec.generate.audiospectrum/2/8bpc/t0.4 0x73c15c41ad557cec
+-ec.generate.audiospectrum/2/8bpc/t1.3 0x0bb38170a3fbb6fd
+-ec.generate.audiospectrum/2/32bpc/t0.4 0x2ac65e1ca97db691
+-ec.generate.audiospectrum/2/32bpc/t1.3 0xa8be6d0571415ab0
+-ec.generate.audiospectrum/2/32bpc/half/t0.4 0x318b82f955d58300
+-ec.generate.audiospectrum/2/32bpc/half/t1.3 0x4775b23a8cc7c6c6
+-ec.generate.audiowaveform/0/8bpc/t0.4 0x68a7733a023bc9f1
+-ec.generate.audiowaveform/0/8bpc/t1.3 0x57e13a1aaa458b14
+-ec.generate.audiowaveform/0/32bpc/t0.4 0xb78e946d794b5ade
+-ec.generate.audiowaveform/0/32bpc/t1.3 0x2acdbc2a2558c847
+-ec.generate.audiowaveform/0/32bpc/half/t0.4 0x99da8b92d697e171
+-ec.generate.audiowaveform/0/32bpc/half/t1.3 0xdfe01c4d3368ea92
+-ec.generate.audiowaveform/1/8bpc/t0.4 0x5f463552fd80eda6
+-ec.generate.audiowaveform/1/8bpc/t1.3 0x4e724e55141cb0e2
+-ec.generate.audiowaveform/1/32bpc/t0.4 0xcba797b9142cc9bc
+-ec.generate.audiowaveform/1/32bpc/t1.3 0x1efc192f83ff114f
+-ec.generate.audiowaveform/1/32bpc/half/t0.4 0x5f81670776ddb569
+-ec.generate.audiowaveform/1/32bpc/half/t1.3 0xf56e5d8f8445125f
+-ec.generate.audiowaveform/2/8bpc/t0.4 0xb9fb312b8553ee47
+-ec.generate.audiowaveform/2/8bpc/t1.3 0x08640b88a8496eb1
+-ec.generate.audiowaveform/2/32bpc/t0.4 0x12a7502643511c69
+-ec.generate.audiowaveform/2/32bpc/t1.3 0xc5f3b7bc698f6328
+-ec.generate.audiowaveform/2/32bpc/half/t0.4 0x2409e86ae0f5e841
+-ec.generate.audiowaveform/2/32bpc/half/t1.3 0x5518084e651af2c6
++ec.generate.audiospectrum/0/8bpc/t0.4 0x1c93a9fae322a799
++ec.generate.audiospectrum/0/8bpc/t1.3 0x493d51aba2a3fb85
++ec.generate.audiospectrum/0/32bpc/t0.4 0xe9c86cc4d3912a64
++ec.generate.audiospectrum/0/32bpc/t1.3 0x82c23628fca29965
++ec.generate.audiospectrum/0/32bpc/half/t0.4 0x7b3aab47dbe3bd72
++ec.generate.audiospectrum/0/32bpc/half/t1.3 0x5642bacba7cb1865
++ec.generate.audiospectrum/1/8bpc/t0.4 0x0291465f1c351a97
++ec.generate.audiospectrum/1/8bpc/t1.3 0x165fa7b576970ce2
++ec.generate.audiospectrum/1/32bpc/t0.4 0x02619e3dc31335ec
++ec.generate.audiospectrum/1/32bpc/t1.3 0xfee6529a3549f47e
++ec.generate.audiospectrum/1/32bpc/half/t0.4 0x2b723b2c39826300
++ec.generate.audiospectrum/1/32bpc/half/t1.3 0x5993e8c4476a4b06
++ec.generate.audiospectrum/2/8bpc/t0.4 0x6e78b8abbd08a09a
++ec.generate.audiospectrum/2/8bpc/t1.3 0x0e896b7484788c3c
++ec.generate.audiospectrum/2/32bpc/t0.4 0x05bdda93aa9a1a3e
++ec.generate.audiospectrum/2/32bpc/t1.3 0x169a3213d8e3ff89
++ec.generate.audiospectrum/2/32bpc/half/t0.4 0xe2faa9fccb9a1f1b
++ec.generate.audiospectrum/2/32bpc/half/t1.3 0xb756f4f7c71c4c3a
++ec.generate.audiowaveform/0/8bpc/t0.4 0xd03ede3dcd680463
++ec.generate.audiowaveform/0/8bpc/t1.3 0x38c5085db442b4fd
++ec.generate.audiowaveform/0/32bpc/t0.4 0xcdbbcbd008f51b2d
++ec.generate.audiowaveform/0/32bpc/t1.3 0x12197fcfba7aabdf
++ec.generate.audiowaveform/0/32bpc/half/t0.4 0x560d5613a15b2319
++ec.generate.audiowaveform/0/32bpc/half/t1.3 0x6c5315a95c8bafae
++ec.generate.audiowaveform/1/8bpc/t0.4 0xf6f10b7614feea28
++ec.generate.audiowaveform/1/8bpc/t1.3 0x7daec0d31aae91bb
++ec.generate.audiowaveform/1/32bpc/t0.4 0xd427c52043e88b7c
++ec.generate.audiowaveform/1/32bpc/t1.3 0x2e97ae059f2c8d67
++ec.generate.audiowaveform/1/32bpc/half/t0.4 0xee7d128632796e9a
++ec.generate.audiowaveform/1/32bpc/half/t1.3 0x90a655455f2843a8
++ec.generate.audiowaveform/2/8bpc/t0.4 0x885a1f7c0423e423
++ec.generate.audiowaveform/2/8bpc/t1.3 0x56b5ce31b75682d9
++ec.generate.audiowaveform/2/32bpc/t0.4 0xd8c15eec6ba40713
++ec.generate.audiowaveform/2/32bpc/t1.3 0x7111795b6b78e722
++ec.generate.audiowaveform/2/32bpc/half/t0.4 0xe2ede328e7db4aa7
++ec.generate.audiowaveform/2/32bpc/half/t1.3 0x5026c9e67ef736c7
+ ec.obsolete.basictext/0/8bpc/t0.4 0x97a4c8907a44ab03
+ ec.obsolete.basictext/0/8bpc/t1.3 0x97a4c8907a44ab03
+ ec.obsolete.basictext/0/32bpc/t0.4 0x79bfd2ba4e76c65e
 diff --git a/crates/effects/tests/it/golden/particle.linux-x86_64.txt b/crates/effects/tests/it/golden/particle.linux-x86_64.txt
 index af7338884..125320c8e 100644
 --- a/crates/effects/tests/it/golden/particle.linux-x86_64.txt
@@ -12392,7 +12630,7 @@ index 7683bbc25..3bd9a77af 100644
  tempfile = { workspace = true }
  effectcraft-sam2 = { workspace = true }
 diff --git a/crates/engine/presets/backgrounds.json b/crates/engine/presets/backgrounds.json
-index cc1399cd8..209cfa99c 100644
+index cc1399cd8..21e090b85 100644
 --- a/crates/engine/presets/backgrounds.json
 +++ b/crates/engine/presets/backgrounds.json
 @@ -17,7 +17,7 @@
@@ -12447,6 +12685,15 @@ index cc1399cd8..209cfa99c 100644
 -        {"effect": "ec.generate.cellpattern", "set": {"cellPattern": 0, "size": 90, "contrast": 140, "disperse": 1.2}, "expr": {"evolution": "time*40"}},
 +        {"effect": "ec.generate.cellpattern", "set": {"cellPattern": 0, "size": 90, "contrast": 340, "disperse": 1.2}, "expr": {"evolution": "time*40"}},
          {"effect": "ec.color.tint", "set": {"black": [0.0157, 0.1255, 0.1686, 1], "white": [0.3725, 0.8902, 0.7843, 1], "amount": 100}}
+       ]
+     },
+@@ -118,7 +118,7 @@
+       "description": "A hexagon mosaic that glows as fog passes beneath it.",
+       "effects": [
+         {"effect": "ec.noise.fractal", "set": {"contrast": 110, "brightness": 0, "complexity": 6, "transform/scale": 300}, "expr": {"evolution": "time*20", "transform/offset": "[thisComp.width/2 + time*20, thisComp.height/2]"}},
+-        {"effect": "ec.stylize.cchextile", "set": {"radius": 45}},
++        {"effect": "ec.stylize.cchextile", "set": {"radius": 39}},
+         {"effect": "ec.color.tint", "set": {"black": [0.0392, 0.0588, 0.2392, 1], "white": [0.3216, 0.8196, 1.0, 1], "amount": 100}}
        ]
      },
 @@ -128,7 +128,7 @@
@@ -26683,7 +26930,7 @@ index 1ef32f0ed..08db98021 100644
      let color = ctx.params.color("color");
      let opacity = ctx.params.f("opacity") as f32 / 100.0;
 diff --git a/crates/gpu/src/fx_distort.rs b/crates/gpu/src/fx_distort.rs
-index 625afe073..e6a55ef7f 100644
+index 625afe073..d1d109bb0 100644
 --- a/crates/gpu/src/fx_distort.rs
 +++ b/crates/gpu/src/fx_distort.rs
 @@ -95,7 +95,7 @@ fn wave_warp(e: &mut Enc, ctx: &EffectCtx, mut b: GBuf) -> Option<GBuf> {
@@ -26710,6 +26957,15 @@ index 625afe073..e6a55ef7f 100644
          data[2 * bw + y] = f as f32;
          data[2 * bw + bh + y] = i as f32;
      }
+@@ -152,7 +152,7 @@ fn ripple(e: &mut Enc, ctx: &EffectCtx, b: GBuf) -> Option<GBuf> {
+ fn cc_lens(e: &mut Enc, ctx: &EffectCtx, b: GBuf) -> Option<GBuf> {
+     let c = b.to_px(ctx.params.v2("center"));
+     let (lw, lh) = (ctx.layer_size[0] * b.scale, ctx.layer_size[1] * b.scale);
+-    let r = (ctx.params.f("size") / 100.0 * lw.max(lh) * 0.5).max(0.5);
++    let r = (ctx.params.f("size") / 100.0 * lw.min(lh)).max(0.5);
+     let k = 2f64.powf(ctx.params.f("convergence") / 50.0);
+     let mut p = Params::default();
+     p.f[0] = [c.0 as f32, c.1 as f32, r as f32, k as f32];
 @@ -168,7 +168,7 @@ fn turbulent(e: &mut Enc, ctx: &EffectCtx, mut b: GBuf) -> Option<GBuf> {
          return Some(b);
      };
@@ -26825,7 +27081,7 @@ index 433df85b2..82fc0afa0 100644
          if c < 0.0 && !ctx.adjustment {
              b.pad(e, (-c).ceil() as u32 + 1)?;
 diff --git a/crates/gpu/src/fx_light.rs b/crates/gpu/src/fx_light.rs
-index 977492371..5967d89df 100644
+index 977492371..6e7ce004a 100644
 --- a/crates/gpu/src/fx_light.rs
 +++ b/crates/gpu/src/fx_light.rs
 @@ -65,13 +65,14 @@ fn light_burst(e: &mut Enc, ctx: &EffectCtx, b: GBuf) -> Option<GBuf> {
@@ -26844,6 +27100,20 @@ index 977492371..5967d89df 100644
      run(e, "flt_burst", &p, b, None)
  }
  
+@@ -119,12 +120,11 @@ fn light_wipe(e: &mut Enc, ctx: &EffectCtx, b: GBuf) -> Option<GBuf> {
+     let (w, h) = (b.img.width as f64, b.img.height as f64);
+     let maxd = [(0.0, 0.0), (w, 0.0), (0.0, h), (w, h)].iter().map(|(x, y)| metric(x - c.0, y - c.1)).fold(1e-6, f64::max);
+     let edge = if reverse { (1.0 - done) * maxd } else { done * maxd };
+-    let band = (maxd * 0.06).max(2.0);
+     let ramp = (done * 20.0).min(1.0) as f32 * ((1.0 - done) * 20.0).min(1.0) as f32;
+     let mut p = Params::default();
+     p.u[0] = [shape, pr.b("colorFromSource") as u32, reverse as u32, 0];
+     p.f[0] = [c.0 as f32, c.1 as f32, s as f32, co as f32];
+-    p.f[1] = [edge as f32, band as f32, pr.f("intensity") as f32 / 100.0 * ramp, 0.0];
++    p.f[1] = [edge as f32, effectcraft_effects::WIPE_LIGHT_FALL as f32, pr.f("intensity") as f32 / 100.0 * ramp * effectcraft_effects::WIPE_LIGHT, 0.0];
+     p.f[2] = rgb(pr.color("color"));
+     run(e, "flt_wipe", &p, b, None)
+ }
 diff --git a/crates/gpu/src/fx_stylize.rs b/crates/gpu/src/fx_stylize.rs
 index 5b753072e..4bba289fa 100644
 --- a/crates/gpu/src/fx_stylize.rs
@@ -27304,7 +27574,7 @@ index 5c9a6694a..130cef59d 100644
          val = 1.0 - val;
      }
 diff --git a/crates/gpu/src/shaders/fx_light.wgsl b/crates/gpu/src/shaders/fx_light.wgsl
-index 72d746809..8429f435d 100644
+index 72d746809..ccd31a424 100644
 --- a/crates/gpu/src/shaders/fx_light.wgsl
 +++ b/crates/gpu/src/shaders/fx_light.wgsl
 @@ -87,7 +87,7 @@ fn flt_rays(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -27367,6 +27637,33 @@ index 72d746809..8429f435d 100644
  }
  
  // ---------------------------------------------------------------- CC Light Sweep (generate2::light_sweep)
+@@ -187,7 +178,7 @@ fn flt_sweep(@builtin(global_invocation_id) gid: vec3<u32>) {
+ 
+ // ---------------------------------------------------------------- CC Light Wipe (transition::light_wipe)
+ // u[0] = (shape, colour from source, reverse); f[0] = (cx, cy, sin, cos);
+-// f[1] = (edge, band, intensity × ramp); f[2] = colour.
++// f[1] = (edge, falloff, light at the edge); f[2] = colour.
+ 
+ @compute @workgroup_size(16, 16)
+ fn flt_wipe(@builtin(global_invocation_id) gid: vec3<u32>) {
+@@ -218,14 +209,14 @@ fn flt_wipe(@builtin(global_invocation_id) gid: vec3<u32>) {
+         textureStore(out, p, vec4<f32>(0.0));
+         return;
+     }
+-    let z = (m - edge) / P.f[1].y;
+-    let g = exp(-(z * z)) * P.f[1].z;
++    let near = select(edge / max(m, 1e-6), m / max(edge, 1e-6), P.u[0].z != 0u);
++    let g = min(pow(near, P.f[1].y) * P.f[1].z, 1.0);
+     if (g > 0.0) {
+         var lc = P.f[2].xyz;
+         if (P.u[0].y != 0u) {
+             lc = flt_unpremul(px);
+         }
+-        px = vec4<f32>(px.xyz + lc * g * px.w, px.w);
++        px = vec4<f32>(px.xyz + lc * g * max(vec3<f32>(px.w) - px.xyz, vec3<f32>(0.0)), px.w);
+     }
+     textureStore(out, p, px);
+ }
 diff --git a/crates/gpu/src/shaders/fx_noise.wgsl b/crates/gpu/src/shaders/fx_noise.wgsl
 index 11253b433..827bc9e36 100644
 --- a/crates/gpu/src/shaders/fx_noise.wgsl
