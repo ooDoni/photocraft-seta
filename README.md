@@ -45,9 +45,10 @@ O [EffectCraft](https://github.com/storytold/effectcraft) com ferramentas para c
   preto), feitos do zero: o que o pessoal costuma buscar em plug-ins pagos.
 - **Kit de katana**: tres projetos inteiros, Swing, Parry e Critico com o kanji.
 - **Efeitos iguais aos do After Effects 2026**: medidos no After 26.0 de verdade, em mais de 4 mil imagens, um valor
-  mudado por vez. Na rodada de 2936, 2094 saem iguais (menos de 1 em 255 de diferenca) e 2521 ficam abaixo de 3. Nomes,
-  padroes, limites e a ordem dos menus sao os do 26.0. Fractal Noise, Turbulent Displace, Cell Pattern e as particulas
-  do CC Particle World usam os mesmos numeros sorteados do After.
+  mudado por vez. Na rodada de 2936, 2136 saem iguais (menos de 1 em 255 de diferenca) e 2583 ficam abaixo de 3. Nomes,
+  padroes, limites e a ordem dos menus sao os do 26.0. Fractal Noise, Turbulent Displace, Cell Pattern, as particulas
+  do CC Particle World, CC Pixel Polly, CC Ball Action, CC Star Burst e CC Scatterize usam os mesmos numeros sorteados
+  do After. O Shatter quebra, voa e gira como no After.
 - **Busca (Ctrl+Shift+Espaco)** acha o efeito por qualquer nome, tambem o do plug-in que ele substitui.
 - **Plug-ins do After (.aex)**, experimental: Effect > Load After Effects Plug-in (.aex)... Um programa separado abre o
   plug-in de verdade; se ele travar, o EffectCraft continua aberto. Ver `plugins-after/LEIA.md`.

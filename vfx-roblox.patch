@@ -13494,10 +13494,10 @@ index babca4781..6c748cf1d 100644
      "ec.generate.audiowaveform",
 diff --git a/crates/effects/src/grade.rs b/crates/effects/src/grade.rs
 new file mode 100644
-index 000000000..43b68b740
+index 000000000..fafbb1eef
 --- /dev/null
 +++ b/crates/effects/src/grade.rs
-@@ -0,0 +1,506 @@
+@@ -0,0 +1,507 @@
 +//! Tone and colour steps shared by Color Grading, Vibrance and Photo Filter, read back from After
 +//! Effects 26.0 renders of the whole colour cube.
 +//!
@@ -13727,6 +13727,7 @@ index 000000000..43b68b740
 +];
 +/// Lumetri Color's Vibrance as [`VIBRANCE_DOWN`], in the light of a 2.4 gamma: `[down, up]`.
 +#[rustfmt::skip]
++#[allow(clippy::approx_constant)] // Measured numbers, not 1/π.
 +const LUMETRI_VIBRANCE: [[[[[f32; 11]; 8]; 2]; 2]; 2] = [
 +[
 +    [
@@ -14597,7 +14598,7 @@ index b12699369..695c8ed4e 100644
                  time: 0.0,
                  layer_size: [40.0, 30.0],
 diff --git a/crates/effects/src/lib.rs b/crates/effects/src/lib.rs
-index a454b9507..60b1f9511 100644
+index a454b9507..1a6829881 100644
 --- a/crates/effects/src/lib.rs
 +++ b/crates/effects/src/lib.rs
 @@ -15,14 +15,18 @@ mod blur3;
@@ -15034,7 +15035,7 @@ index a454b9507..60b1f9511 100644
  /// values can't see what an expression returned then.
  pub fn reads_param_history(id: &str) -> bool {
 -    matches!(id, "ec.sim.ccparticleworld" | "ec.sim.ccparticlesystems2" | "ec.sim.ccmrmercury" | "ec.sim.particleplayground")
-+    matches!(id, roblox::EMISSOR | "ec.sim.ccparticleworld" | "ec.sim.ccparticlesystems2" | "ec.sim.ccmrmercury" | "ec.sim.particleplayground")
++    matches!(id, roblox::EMISSOR | "ec.sim.ccparticleworld" | "ec.sim.ccparticlesystems2" | "ec.sim.ccmrmercury" | "ec.sim.particleplayground" | "ec.sim.shatter")
  }
  
  /// Run an effect on a buffer.
@@ -15186,7 +15187,7 @@ index cdb3c44b3..369d44388 100644
      /// #2102: negative Choke Matte keeps growing the matte past -20, down to -100: a 120 px hole
 diff --git a/crates/effects/src/menus26.rs b/crates/effects/src/menus26.rs
 new file mode 100644
-index 000000000..a1e885ec0
+index 000000000..ecbe58126
 --- /dev/null
 +++ b/crates/effects/src/menus26.rs
 @@ -0,0 +1,215 @@
@@ -15294,7 +15295,7 @@ index 000000000..a1e885ec0
 +    ("ec.sim.particleplayground", "ephemeralPropertyMapper/mapRedTo", "None|Red|Green|Blue|Angle|Angular Velocity|Scale|X Scale|Y Scale|X|Y|Gradient Velocity|X Speed|Y Speed|Opacity|Character|Font Size|Time Offset|Scale Speed"),
 +    ("ec.sim.particleplayground", "ephemeralPropertyMapper/mapGreenTo", "None|Red|Green|Blue|Angle|Angular Velocity|Scale|X Scale|Y Scale|X|Y|Gradient Velocity|X Speed|Y Speed|Opacity|Character|Font Size|Time Offset|Scale Speed"),
 +    ("ec.sim.particleplayground", "ephemeralPropertyMapper/mapBlueTo", "None|Red|Green|Blue|Angle|Angular Velocity|Scale|X Scale|Y Scale|X|Y|Gradient Velocity|X Speed|Y Speed|Opacity|Character|Font Size|Time Offset|Scale Speed"),
-+    ("ec.sim.shatter", "shape/pattern", "Custom|Bricks|Carpenter’s Wheel|Chevrons|Glass|Herringbone 1|Herringbone 2|Hexagons|Octagons & Squares|Overlaid Squares|Planks|Rhombi|Squares|Squares & Triangles|Stars & Triangles|Triangles 1 := Triangles|Triangles 2"),
++    ("ec.sim.shatter", "shape/pattern", "Custom|Bricks|Carpenter’s Wheel|Chevrons|Glass|Herringbone 1|Herringbone 2|Hexagons|Octagons & Squares|Overlaid Squares|Planks|Rhombi|Squares|Squares & Triangles|Stars & Triangles|Triangles 1 := Triangles|Triangles 2|Crescents|Eggs|Js|Puzzle"),
 +    ("ec.sim.waveworld", "simulation/reflectEdges", "None|All|Left|Top|Right|Bottom|Left & Top|Right & Left|Right & Top|Bottom & Left|Bottom & Top|Bottom & Right|Right & Left & Top|Bottom & Left & Top|Bottom & Right & Left|Bottom & Right & Top"),
 +    ("ec.stylize.glow", "glowOperation", "None|Normal|Add|Multiply|Dissolve|Screen|Overlay|Soft Light|Hard Light|Darken|Lighten|Difference|Hue|Saturation|Color|Luminosity|Color Dodge|Color Burn|Exclusion|Stencil Alpha|Stencil Luma|Silhouette Alpha|Silhouette Luma|Luminescent Premultiply := Luminescent Premul|Alpha Add"),
 +    ("ec.stylize.strobe", "strobeOperator", "Copy|Add|Subtract|Multiply|Difference|And|Or|Xor|Lighter := Lighten|Darker := Darken|Minimum|Maximum|Screen"),
@@ -19804,10 +19805,10 @@ index 000000000..5380664e8
 +}
 diff --git a/crates/effects/src/roblox/formas.rs b/crates/effects/src/roblox/formas.rs
 new file mode 100644
-index 000000000..0bde052c8
+index 000000000..68bb0848b
 --- /dev/null
 +++ b/crates/effects/src/roblox/formas.rs
-@@ -0,0 +1,934 @@
+@@ -0,0 +1,935 @@
 +//! Formas de VFX desenhadas por fórmula: kanji de pincel, estrela de impacto, corte, anel,
 +//! linhas de velocidade, fumaça, pincelada, chama, raio e selo de estilhaços, mais as de mangá
 +//! (`super::manga`).
@@ -20229,6 +20230,7 @@ index 000000000..0bde052c8
 +}
 +
 +/// Fumaça de desenho: bolotas em dois tons, as de fora atrás, que se desmancham em meias-luas.
++#[allow(clippy::approx_constant)] // 6,28 é o giro sorteado já usado pelos projetos salvos
 +fn fumaca(a: &Pt) -> (f32, f32) {
 +    let n = a.p[0].max(1.0) as u32;
 +    let abre = sai(a.t / 0.55, 2.2);
@@ -21376,10 +21378,10 @@ index 000000000..dd33ec5f2
 +}
 diff --git a/crates/effects/src/roblox/malhas.rs b/crates/effects/src/roblox/malhas.rs
 new file mode 100644
-index 000000000..03ac78c69
+index 000000000..f5ff5939b
 --- /dev/null
 +++ b/crates/effects/src/roblox/malhas.rs
-@@ -0,0 +1,378 @@
+@@ -0,0 +1,379 @@
 +//! As malhas de verdade do Roblox, lidas do que já está neste computador. Nada disso acompanha o
 +//! app: as do corpo clássico vêm do Studio (ou do Roblox) instalado, e as que têm número
 +//! (`rbxassetid://`) vêm do cache do plug-in Roblox Lighting do Blender ou da pasta do próprio app.
@@ -21433,6 +21435,7 @@ index 000000000..03ac78c69
 +}
 +
 +/// Lê uma malha do Roblox (`version 1.00` a `6.00`; a `7.00` só quando não vem comprimida).
++#[allow(clippy::cognitive_complexity)] // um caso por versão do formato, em sequência
 +pub fn le(dados: &[u8]) -> Option<Malha> {
 +    let fim = dados.iter().take(32).position(|b| *b == b'\n')?;
 +    let versao = std::str::from_utf8(dados.get(..fim)?).ok()?.trim().strip_prefix("version ")?.to_string();
@@ -24907,7 +24910,7 @@ index 000000000..0fd0e4b8a
 +    }
 +}
 diff --git a/crates/effects/src/sim.rs b/crates/effects/src/sim.rs
-index a3509169c..f5f29bab2 100644
+index a3509169c..8ca9e51b4 100644
 --- a/crates/effects/src/sim.rs
 +++ b/crates/effects/src/sim.rs
 @@ -19,6 +19,7 @@ use crate::util::{SimCache, hash1, params_key_except, unpremul};
@@ -24918,14 +24921,17 @@ index a3509169c..f5f29bab2 100644
  mod engine;
  mod light;
  mod look;
-@@ -26,6 +27,7 @@ mod particle_fx;
+@@ -26,8 +27,9 @@ mod particle_fx;
  mod registry;
  mod sprites;
  mod weather;
 +pub(crate) use weather::BALL_CAMERA;
  
- pub(crate) use common::{h, hs, pct, pt, spec};
+-pub(crate) use common::{h, hs, pct, pt, spec};
++pub(crate) use common::{Drawn, h, hs, pct, pt, spec};
  pub use engine::particle_state;
+ #[cfg(test)]
+ use engine::{MERCURY, PS2, PW, PW_EFFECT_CAMERA, Stepped, rate_history, sim_key, simulate_rates};
 @@ -35,13 +37,13 @@ use engine::{MERCURY, PS2, PW, PW_EFFECT_CAMERA, Stepped, rate_history, sim_key,
  pub(crate) use engine::{PState, PW_ANIMS, Phys, simulate};
  pub(crate) use engine::{ProducerPath, SPS, steps_at};
@@ -24944,6 +24950,55 @@ index a3509169c..f5f29bab2 100644
  
  #[cfg(test)]
  mod tests;
+diff --git a/crates/effects/src/sim/common.rs b/crates/effects/src/sim/common.rs
+index c88d1f80e..29aadf638 100644
+--- a/crates/effects/src/sim/common.rs
++++ b/crates/effects/src/sim/common.rs
+@@ -11,6 +11,27 @@ pub(crate) fn h(i: u32, k: u32, seed: u32) -> f32 {
+     hash1(i, k, seed)
+ }
+ 
++/// The numbers the Cycore effects draw (read off After Effects 26.0): the C library's old `rand`, from `srand(1024)`,
++/// each in [0, 1).
++pub(crate) struct Drawn(u32);
++
++impl Drawn {
++    pub(crate) fn new() -> Drawn {
++        Drawn(1024)
++    }
++
++    pub(crate) fn one(&mut self) -> f64 {
++        self.0 = self.0.wrapping_mul(1_103_515_245).wrapping_add(12_345);
++        f64::from(self.0 >> 16 & 0x7fff) / 32_768.0
++    }
++
++    /// The difference of two of them: from -1 to 1, mostly about 0.
++    pub(crate) fn about(&mut self) -> f64 {
++        let first = self.one();
++        first - self.one()
++    }
++}
++
+ /// Signed hash → [-1, 1).
+ #[inline]
+ pub(crate) fn hs(i: u32, k: u32, seed: u32) -> f32 {
+@@ -27,3 +48,16 @@ pub(crate) fn fd(pr: &crate::Params, id: &str, d: f64) -> f64 {
+ pub(crate) fn bd(pr: &crate::Params, id: &str, d: bool) -> bool {
+     pr.get(id).map_or(d, Value::as_bool)
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::Drawn;
++
++    /// The first numbers a Cycore effect draws, as `srand(1024)` then `rand()` give them.
++    #[test]
++    fn draws_as_the_c_library_after_srand_1024() {
++        let mut d = Drawn::new();
++        let got: Vec<u32> = (0..3).map(|_| (d.one() * 32_768.0) as u32).collect();
++        assert_eq!(got, [6457, 24133, 7670]);
++    }
++}
 diff --git a/crates/effects/src/sim/cycore.rs b/crates/effects/src/sim/cycore.rs
 new file mode 100644
 index 000000000..b4fb6d121
@@ -26396,7 +26451,7 @@ index 7234f0a64..535cbdeed 100644
              mr_mercury,
          ),
 diff --git a/crates/effects/src/sim/sprites.rs b/crates/effects/src/sim/sprites.rs
-index 031bee978..a3fc80737 100644
+index 031bee978..3067debcf 100644
 --- a/crates/effects/src/sim/sprites.rs
 +++ b/crates/effects/src/sim/sprites.rs
 @@ -11,6 +11,11 @@ pub enum Acc {
@@ -26441,7 +26496,7 @@ index 031bee978..a3fc80737 100644
      /// Disc fading linearly to its rim.
      Faded,
      /// Thin ring with a highlight.
-@@ -109,8 +119,126 @@ pub enum Shape {
+@@ -109,8 +119,132 @@ pub enum Shape {
      Tri,
      /// Segment from (x, y) by (dx, dy), half-width `r`.
      Line { dx: f32, dy: f32 },
@@ -26471,6 +26526,8 @@ index 031bee978..a3fc80737 100644
 +    Thin = 7,
 +    /// CC Particle World's line, `r` either side.
 +    Band = 8,
++    /// CC Scatterize's pixel, shared among the four it lies on.
++    Dot = 9,
 +}
 +
 +/// The opacity of a Faded and of a Shaded & Faded Sphere at `t` of the radius: (1 - t) times these
@@ -26501,6 +26558,10 @@ index 031bee978..a3fc80737 100644
 +        }
 +        CcLook::Glow | CcLook::SoftDome => (0.0, 1.0),
 +        CcLook::Ring => (t * t * (r - d).clamp(0.0, 1.0), 1.0),
++        CcLook::Dot => {
++            let w = (1.0 - dx.abs()).max(0.0) * (1.0 - dy.abs()).max(0.0);
++            (w * (1.0 - 0.25 * w), 1.0)
++        }
 +        CcLook::Star => {
 +            let [k, long, wide] = CC_STAR;
 +            let arm = |a: f32, p: f32| (1.0 - a / long).max(0.0).powi(2) * k * (1.0 - p / wide.max(1.0 / r)).max(0.0);
@@ -26568,7 +26629,7 @@ index 031bee978..a3fc80737 100644
  /// A particle sprite in buffer pixels; `c` is straight colour + opacity.
  #[derive(Clone, Copy, Debug)]
  pub struct Sprite {
-@@ -143,6 +271,11 @@ pub enum Tint {
+@@ -143,6 +277,11 @@ pub enum Tint {
      /// CC Hair: the root's colour at (x, y) mixed with the hair colour (`inherit` = 1 keeps the
      /// root's), × `shade`, + `spec`; no strand where the root's alpha is below ½.
      Root { x: f64, y: f64, hair: [f32; 3], inherit: f32, shade: f32, spec: f32 },
@@ -26580,7 +26641,7 @@ index 031bee978..a3fc80737 100644
  }
  
  /// How a sprite layer meets the original layer.
-@@ -173,15 +306,16 @@ impl SpritePlan {
+@@ -173,15 +312,16 @@ impl SpritePlan {
      /// Resolve layer-dependent colours against the layer `src`.
      pub fn resolve(&mut self, src: &Image) {
          let tints = std::mem::take(&mut self.tints);
@@ -26604,7 +26665,7 @@ index 031bee978..a3fc80737 100644
              Tint::Source { x, y } => {
                  let (c, a) = unpremul(src.sample_bilinear(x, y));
                  sp.c = if a <= 0.0 { [0.0; 4] } else { [c[0], c[1], c[2], a * sp.c[3]] };
-@@ -196,6 +330,26 @@ impl SpritePlan {
+@@ -196,6 +336,26 @@ impl SpritePlan {
                  let base: [f32; 3] = std::array::from_fn(|k| rc[k] + (hair[k] - rc[k]) * (1.0 - inherit));
                  sp.c = [base[0] * shade + spec, base[1] * shade + spec, base[2] * shade + spec, sp.c[3]];
              }
@@ -26631,7 +26692,7 @@ index 031bee978..a3fc80737 100644
          });
      }
  
-@@ -236,7 +390,9 @@ pub(super) fn sprite_bbox(s: &Sprite) -> Option<[f32; 4]> {
+@@ -236,7 +396,9 @@ pub(super) fn sprite_bbox(s: &Sprite) -> Option<[f32; 4]> {
      let r = s.r.max(0.5) + 1.0;
      Some(match s.shape {
          Shape::Line { dx, dy } => [s.x.min(s.x + dx) - r, s.y.min(s.y + dy) - r, s.x.max(s.x + dx) + r, s.y.max(s.y + dy) + r],
@@ -26642,7 +26703,7 @@ index 031bee978..a3fc80737 100644
          _ => [s.x - r, s.y - r, s.x + r, s.y + r],
      })
  }
-@@ -247,6 +403,11 @@ pub(super) fn aa(edge: f32) -> f32 {
+@@ -247,6 +409,11 @@ pub(super) fn aa(edge: f32) -> f32 {
  }
  
  fn sprite_shade(s: &Sprite, x: f32, y: f32) -> Option<Px> {
@@ -26654,7 +26715,7 @@ index 031bee978..a3fc80737 100644
      // Sub-pixel sprites keep their energy: draw at radius 0.5 with reduced opacity.
      let (r, fade) = if s.r < 0.5 { (0.5, s.r / 0.5) } else { (s.r, 1.0) };
      let (dx, dy) = (x - s.x, y - s.y);
-@@ -281,22 +442,15 @@ fn sprite_shade(s: &Sprite, x: f32, y: f32) -> Option<Px> {
+@@ -281,22 +448,15 @@ fn sprite_shade(s: &Sprite, x: f32, y: f32) -> Option<Px> {
              rgb = [rgb[0] * k + spec, rgb[1] * k + spec, rgb[2] * k + spec];
              cv
          }
@@ -26683,7 +26744,7 @@ index 031bee978..a3fc80737 100644
              cv
          }
          Shape::Bubble => {
-@@ -342,6 +496,7 @@ fn sprite_shade(s: &Sprite, x: f32, y: f32) -> Option<Px> {
+@@ -342,6 +502,7 @@ fn sprite_shade(s: &Sprite, x: f32, y: f32) -> Option<Px> {
              let (px, py) = (dx - lx * t, dy - ly * t);
              aa(r - (px * px + py * py).sqrt())
          }
@@ -26691,7 +26752,7 @@ index 031bee978..a3fc80737 100644
      };
      let a = cov * s.c[3] * fade;
      if a <= 1e-6 {
-@@ -353,10 +508,59 @@ fn sprite_shade(s: &Sprite, x: f32, y: f32) -> Option<Px> {
+@@ -353,10 +514,59 @@ fn sprite_shade(s: &Sprite, x: f32, y: f32) -> Option<Px> {
  /// Draw sprites into a new transparent image of `w`×`h`.
  pub(crate) fn splat(w: u32, hgt: u32, sprites: &[Sprite], acc: Acc) -> Image {
      let mut img = Image::new(w, hgt);
@@ -27168,19 +27229,22 @@ index f61fded94..9ac1ac1b2 100644
  }
  
 diff --git a/crates/effects/src/sim/weather.rs b/crates/effects/src/sim/weather.rs
-index cd405e3f9..e85edb120 100644
+index cd405e3f9..5ca1faf4d 100644
 --- a/crates/effects/src/sim/weather.rs
 +++ b/crates/effects/src/sim/weather.rs
-@@ -1,7 +1,7 @@
- use super::common::{bd, fd, h, hs, pct};
+@@ -1,8 +1,9 @@
+-use super::common::{bd, fd, h, hs, pct};
++use super::common::{Drawn, bd, fd, h, hs, pct};
  use super::light::SimLight;
  use super::sprites::{Acc, Post, Shape, Sprite, SpritePlan, Tint, aa, raster};
 -use super::{Buf, EffectCtx, Image, IntoParallelIterator, IntoParallelRefMutIterator, ParallelIterator, num, p, slider, unpremul, value_noise};
 +use super::{Buf, EffectCtx, Image, IntoParallelIterator, ParallelIterator, num, p, slider, unpremul, value_noise};
  use crate::util::layer_rect_at;
++use rayon::iter::{IndexedParallelIterator, IntoParallelRefIterator};
  
  // ------------------------------------------------------------------ shared weather controls
-@@ -87,26 +87,10 @@ impl Background {
+ 
+@@ -87,26 +88,10 @@ impl Background {
          Some(Background { influence, half: [half("spreadWidth"), half("spreadHeight")], reflect })
      }
  
@@ -27211,7 +27275,7 @@ index cd405e3f9..e85edb120 100644
      }
  }
  
-@@ -124,13 +108,13 @@ fn wrap(v: f32, lo: f32, span: f32) -> f32 {
+@@ -124,13 +109,13 @@ fn wrap(v: f32, lo: f32, span: f32) -> f32 {
      if span <= 0.0 { v } else { lo + (v - lo).rem_euclid(span) }
  }
  
@@ -27229,7 +27293,7 @@ index cd405e3f9..e85edb120 100644
      plan.finish(b)
  }
  
-@@ -155,9 +139,15 @@ pub(super) fn rainfall_plan(ctx: &EffectCtx, b: &Buf) -> SpritePlan {
+@@ -155,9 +140,15 @@ pub(super) fn rainfall_plan(ctx: &EffectCtx, b: &Buf) -> SpritePlan {
      let t = ctx.time as f32;
      let (ox, oy) = (off[0] as f32 - lw * 0.5, off[1] as f32 - lh * 0.5);
      let ground = Ground::from(pr, lh);
@@ -27245,7 +27309,7 @@ index cd405e3f9..e85edb120 100644
              let z = h(i, 1, seed);
              let k = depth_k(z, depth);
              let vy = speed / 4000.0 * lh * 2.2 * k;
-@@ -168,7 +158,7 @@ pub(super) fn rainfall_plan(ctx: &EffectCtx, b: &Buf) -> SpritePlan {
+@@ -168,7 +159,7 @@ pub(super) fn rainfall_plan(ctx: &EffectCtx, b: &Buf) -> SpritePlan {
              let mut y = wrap(h(i, 3, seed) * (lh + 2.0 * margin) + vy * t + oy, -margin, lh + 2.0 * margin);
              let mut x = wrap(h(i, 4, seed) * (lw + 2.0 * margin) + w * t + ox, -margin, lw + 2.0 * margin);
              let (mut lx, mut ly) = (-lenx, -len);
@@ -27254,7 +27318,7 @@ index cd405e3f9..e85edb120 100644
              if let Some(g) = ground {
                  // The part of the streak below the ground (past the embed depth) is cut off.
                  let bottom = g.floor(k);
-@@ -186,8 +176,13 @@ pub(super) fn rainfall_plan(ctx: &EffectCtx, b: &Buf) -> SpritePlan {
+@@ -186,8 +177,13 @@ pub(super) fn rainfall_plan(ctx: &EffectCtx, b: &Buf) -> SpritePlan {
              }
              let (bx, by) = b.to_px([x as f64, y as f64]);
              // Refracting drops show the scene behind them, brightened and offset.
@@ -27270,7 +27334,7 @@ index cd405e3f9..e85edb120 100644
              Some((Sprite::new(bx as f32, by as f32, r, c, Shape::Line { dx: lx * s, dy: ly * s }), tint))
          })
          .unzip();
-@@ -200,10 +195,7 @@ fn weather_post(mode: u32, with_orig: bool) -> Post {
+@@ -200,10 +196,7 @@ fn weather_post(mode: u32, with_orig: bool) -> Post {
  
  pub(super) fn snowfall(ctx: &EffectCtx, b: Buf) -> Buf {
      let mut plan = snowfall_plan(ctx, &b);
@@ -27282,7 +27346,7 @@ index cd405e3f9..e85edb120 100644
      plan.finish(b)
  }
  
-@@ -238,9 +230,12 @@ pub(super) fn snowfall_plan(ctx: &EffectCtx, b: &Buf) -> SpritePlan {
+@@ -238,9 +231,12 @@ pub(super) fn snowfall_plan(ctx: &EffectCtx, b: &Buf) -> SpritePlan {
      let sprites: Vec<Sprite> = (0..n)
          .into_par_iter()
          .filter_map(|i| {
@@ -27296,7 +27360,7 @@ index cd405e3f9..e85edb120 100644
              let vy = speed * (lh / 600.0) * k * (1.0 + spvar * hs(i, 3, seed));
              let vx = wind * (lh / 1200.0) * k * (1.0 + wvar * hs(i, 4, seed)) + spread * hs(i, 8, seed) * k;
              let amp = wig * 2.0 * k * (1.0 + wigvar * hs(i, 5, seed));
-@@ -278,7 +273,8 @@ pub(super) fn snowfall_plan(ctx: &EffectCtx, b: &Buf) -> SpritePlan {
+@@ -278,7 +274,8 @@ pub(super) fn snowfall_plan(ctx: &EffectCtx, b: &Buf) -> SpritePlan {
              Some(Sprite::new(bx as f32 - tc * half, by as f32 - ts * half, thin * s, c, Shape::Line { dx: 2.0 * tc * half, dy: 2.0 * ts * half }))
          })
          .collect();
@@ -27306,7 +27370,7 @@ index cd405e3f9..e85edb120 100644
  }
  
  /// A CC Bubbles bubble in buffer pixels.
-@@ -304,11 +300,14 @@ pub fn bubble_list(ctx: &EffectCtx, b: &Buf) -> Vec<Bubble> {
+@@ -304,11 +301,14 @@ pub fn bubble_list(ctx: &EffectCtx, b: &Buf) -> Vec<Bubble> {
      let (lw, lh) = (ctx.layer_size[0] as f32, ctx.layer_size[1] as f32);
      let s = b.scale as f32;
      let t = ctx.time as f32;
@@ -27323,7 +27387,7 @@ index cd405e3f9..e85edb120 100644
              let v = speed * lh * 0.3 * (0.6 + 0.8 * h(i, 2, seed));
              let y = lh + r - (h(i, 3, seed) * travel + v * t).rem_euclid(travel);
              let x0 = h(i, 4, seed) * lw;
-@@ -350,7 +349,7 @@ pub(super) fn bubbles(ctx: &EffectCtx, mut b: Buf) -> Buf {
+@@ -350,7 +350,7 @@ pub(super) fn bubbles(ctx: &EffectCtx, mut b: Buf) -> Buf {
                  return None;
              }
              // Liquid refracts (inverted, magnified), metal reflects (wide-angle mirror).
@@ -27332,7 +27396,7 @@ index cd405e3f9..e85edb120 100644
              let nz = (1.0 - d2).max(0.0).sqrt();
              let (sx, sy) = ((q.sx + dx * q.r * k).max(x0).min(x1), (q.sy + dy * q.r * k).max(y0).min(y1));
              let p = src.sample_bilinear_clamped(sx as f64, sy as f64);
-@@ -360,12 +359,15 @@ pub(super) fn bubbles(ctx: &EffectCtx, mut b: Buf) -> Buf {
+@@ -360,12 +360,15 @@ pub(super) fn bubbles(ctx: &EffectCtx, mut b: Buf) -> Buf {
              match shading {
                  1 => c = c.map(|v| v * 0.7 + 0.3 * (1.0 - nz)),
                  2 => c = c.map(|v| v * (0.5 + 0.5 * nz)),
@@ -27352,7 +27416,7 @@ index cd405e3f9..e85edb120 100644
              Some([c[0] * a, c[1] * a, c[2] * a, a])
          },
          Acc::Over,
-@@ -374,13 +376,23 @@ pub(super) fn bubbles(ctx: &EffectCtx, mut b: Buf) -> Buf {
+@@ -374,13 +377,23 @@ pub(super) fn bubbles(ctx: &EffectCtx, mut b: Buf) -> Buf {
      b
  }
  
@@ -27379,7 +27443,7 @@ index cd405e3f9..e85edb120 100644
      let height = pr.f("rippleHeight") as f32 / 100.0;
      let seed = ctx.seed.wrapping_mul(0x165667b1);
      let t = ctx.time;
-@@ -400,95 +412,103 @@ pub fn drizzle_drops(ctx: &EffectCtx, b: &Buf) -> Option<Vec<[f32; 4]>> {
+@@ -400,95 +413,102 @@ pub fn drizzle_drops(ctx: &EffectCtx, b: &Buf) -> Option<Vec<[f32; 4]>> {
              continue;
          }
          let (x, y) = b.to_px([(h(k, 1, seed) * lw) as f64, (h(k, 2, seed) * lh) as f64]);
@@ -27524,22 +27588,21 @@ index cd405e3f9..e85edb120 100644
 +// Scatter in all three directions and seen in perspective. The grid, the flight and the fades were read
 +// off After Effects 26.0 frames (Grid Spacing 8, 20 and 32, seven Phases, and Speed 1 at three times).
 +
-+/// How far a ball strays from its grid point each way per unit of Scatter: across and down in pixels, and
-+/// in distances from the camera to the layer.
-+const STAR_SCATTER: f32 = 7.4;
-+const STAR_SCATTER_Z: f32 = 0.0155;
++/// How far a ball strays from its grid point each way per unit of Scatter, in layer widths, and in depth in
++/// distances from the camera to the layer (After Effects 26.0).
++const STAR_SCATTER: f32 = 0.02;
 +/// How far in front of the layer and behind it the balls fly, and over how much of either end they fade,
 +/// in distances from the camera to the layer.
 +const STAR_NEAR: f32 = 2.0 / 3.0;
-+const STAR_FAR: f32 = 17.0 / 12.0;
-+const STAR_FADE: f32 = 0.1375;
++const STAR_FAR: f32 = 4.0 / 3.0;
++const STAR_FADE: f32 = 2.0 / 15.0;
 +/// CC Ball Action's camera distance in layer widths, half of 1 / tan 22.5°: it sees 45° (After Effects 26.0
 +/// frames at Rotation 40 about seven sets of axes: 1.205).
 +pub(crate) const BALL_CAMERA: f64 = 1.207_106_781_186_547_5;
  
  pub(super) fn star_burst(ctx: &EffectCtx, b: Buf) -> Buf {
      let mut plan = star_burst_plan(ctx, &b);
-@@ -504,37 +524,43 @@ pub(super) fn star_burst_plan(ctx: &EffectCtx, b: &Buf) -> SpritePlan {
+@@ -504,37 +524,46 @@ pub(super) fn star_burst_plan(ctx: &EffectCtx, b: &Buf) -> SpritePlan {
      let spacing = pr.f("gridSpacing").max(1.0) as f32;
      let size = pr.f("size") as f32 / 100.0;
      let blend = pr.f("blendWithOriginal") as f32 / 100.0;
@@ -27549,8 +27612,8 @@ index cd405e3f9..e85edb120 100644
 +    // bright again (After Effects 26.0).
      let shading = (fd(pr, "shading", 0.0) / 100.0).clamp(-1.0, 1.0) as f32;
 -    let shape = if shading == 0.0 { Shape::Disc } else { Shape::Ball { shade: -shading } };
+-    let seed = ctx.seed.wrapping_mul(0x3c6e);
 +    let shape = Shape::Ball { shade: shading, edge: 1.0 };
-     let seed = ctx.seed.wrapping_mul(0x3c6e);
      let (lw, lh) = (ctx.layer_size[0] as f32, ctx.layer_size[1] as f32);
      let s = b.scale as f32;
      let t = ctx.time as f32;
@@ -27561,13 +27624,9 @@ index cd405e3f9..e85edb120 100644
 +    let count = |n: f32| ((n - spacing) / pitch).ceil().max(1.0) as u32;
 +    let (nx, ny) = (count(lw), count(lh));
      let (cx, cy) = (lw * 0.5, lh * 0.5);
-+    // How far towards the camera they are, in distances from it to the layer: half a turn of Phase, or a
-+    // second at Speed 1, is one. Past that they come from as far behind the layer.
-+    let flown = t * speed + phase * 2.0;
-+    let flown = flown - 2.0 * (flown * 0.5 + 0.5).ceil() + 2.0;
-     let mut list: Vec<(f32, Sprite, Tint)> = (0..nx * ny)
-         .into_par_iter()
-         .map(|i| {
+-    let mut list: Vec<(f32, Sprite, Tint)> = (0..nx * ny)
+-        .into_par_iter()
+-        .map(|i| {
 -            let (gx, gy) = ((i % nx) as f32 * spacing + spacing * 0.5, (i / nx) as f32 * spacing + spacing * 0.5);
 -            let (sx, sy) = b.to_px([gx as f64, gy as f64]);
 -            // Depth cycles towards the viewer: z in [0, 1), perspective 1 / (1 - 0.9 z).
@@ -27577,12 +27636,23 @@ index cd405e3f9..e85edb120 100644
 -            let jy = hs(i, 3, seed) * scatter * 0.01 * lh * 0.5;
 -            let x = cx + (gx - cx + jx) * persp;
 -            let y = cy + (gy - cy + jy) * persp;
++    // How far towards the camera they are, in distances from it to the layer: half a turn of Phase, or a
++    // second at Speed 1, is one. Past the near end they come again from the far one.
++    let flown = t * speed + phase * 2.0;
++    // Each star draws six numbers, two for each way it is thrown.
++    let mut drawn = Drawn::new();
++    let thrown: Vec<[f32; 3]> = (0..nx * ny).map(|_| std::array::from_fn(|_| drawn.about() as f32 * scatter * STAR_SCATTER)).collect();
++    let mut list: Vec<(f32, Sprite, Tint)> = thrown
++        .par_iter()
++        .enumerate()
++        .map(|(i, thrown)| {
++            let i = i as u32;
 +            let (gx, gy) = (spacing + (i % nx) as f32 * pitch, spacing + (i / nx) as f32 * pitch);
 +            let (sx, sy) = b.to_px([(gx as f64 + 0.5).min(lw as f64 - 0.5), (gy as f64 + 0.5).min(lh as f64 - 0.5)]);
-+            let z = (hs(i, 1, seed) * scatter * STAR_SCATTER_Z - flown + STAR_NEAR).rem_euclid(STAR_NEAR + STAR_FAR) - STAR_NEAR;
++            let z = (thrown[2] - flown + STAR_NEAR).rem_euclid(STAR_NEAR + STAR_FAR) - STAR_NEAR;
 +            let persp = 1.0 / (1.0 + z);
-+            let x = cx + (gx - cx + hs(i, 2, seed) * scatter * STAR_SCATTER) * persp + 0.5;
-+            let y = cy + (gy - cy + hs(i, 3, seed) * scatter * STAR_SCATTER) * persp + 0.5;
++            let x = cx + (gx - cx + thrown[0] * lw) * persp + 0.5;
++            let y = cy + (gy - cy + thrown[1] * lw) * persp + 0.5;
              let (bx, by) = b.to_px([x as f64, y as f64]);
 -            let r = spacing * 0.5 * size * persp * s;
 -            let fade = (z * 8.0).min(1.0) * ((1.0 - z) * 6.0).min(1.0);
@@ -27713,7 +27783,7 @@ index fb9df2d5a..9820e63fb 100644
  /// (`x`, `y`) with anti-aliased edges ("over" for opaque texels, additive for alpha 0).
  fn foam_disc(out: &mut Image, x: f64, y: f64, r: f64, f: impl Fn(f64, f64) -> Px) {
 diff --git a/crates/effects/src/sim2/pieces.rs b/crates/effects/src/sim2/pieces.rs
-index 8da35761a..32df59426 100644
+index 8da35761a..0d69e318d 100644
 --- a/crates/effects/src/sim2/pieces.rs
 +++ b/crates/effects/src/sim2/pieces.rs
 @@ -2,6 +2,7 @@ use super::shatter::{ShatterPlan, card_dance_plan, shatter_impl};
@@ -27733,17 +27803,24 @@ index 8da35761a..32df59426 100644
      pub n: u8,
      pub bbox: [f32; 4],
      pub shade: f32,
-@@ -80,6 +81,9 @@ pub struct Piece {
+@@ -75,11 +76,16 @@ pub struct Piece {
+     pub alpha: f32,
+     /// Flat straight colour instead of the texture.
+     pub flat: Option<[f32; 3]>,
++    /// The way of an edge through `c0` in the picture: what lies along it is drawn right across the piece.
++    pub edge: Option<[f32; 2]>,
+     /// Facing away from the camera (draw the back texture).
+     pub back: bool,
      /// Back faces sample their texture mirrored about the piece centre: 0 no, 1 vertically
      /// (flipped about the X axis), 2 horizontally (about the Y axis).
      pub back_mirror: u8,
-+    /// The edges (a bit each) that meet another piece: there the piece reaches half a pixel further, so
-+    /// that nothing shows between them. The others end where they are.
++    /// The edges (a bit each) that meet a piece drawn later: there this one reaches half a pixel further, so
++    /// that nothing shows between them. The others, and the later piece, end where they are.
 +    pub seams: u8,
      depth: f64,
  }
  
-@@ -138,7 +142,7 @@ impl Piece {
+@@ -138,7 +144,7 @@ impl Piece {
      /// centre at 3D `pos` (buffer px; z away from the camera), seen through `cam`.
      pub(crate) fn new(poly: &[[f32; 2]], c0: [f32; 2], r: &M3, pos: [f64; 3], cam: impl Into<Proj>) -> Option<Piece> {
          let cam: Proj = cam.into();
@@ -27752,7 +27829,7 @@ index 8da35761a..32df59426 100644
          if n < 3 {
              return None;
          }
-@@ -163,7 +167,7 @@ impl Piece {
+@@ -163,7 +169,7 @@ impl Piece {
              bb = [bb[0].min(sx), bb[1].min(sy), bb[2].max(sx), bb[3].max(sy)];
          }
          let inv = inv3(&hm)?;
@@ -27761,8 +27838,11 @@ index 8da35761a..32df59426 100644
          pp[..n].copy_from_slice(&poly[..n]);
          // Normalise winding so "inside" is cross >= 0 for every edge.
          let area: f32 = (0..n).map(|i| pp[i][0] * pp[(i + 1) % n][1] - pp[(i + 1) % n][0] * pp[i][1]).sum();
-@@ -189,15 +193,11 @@ impl Piece {
+@@ -187,17 +193,14 @@ impl Piece {
+             spec: [0.0; 3],
+             alpha: 1.0,
              flat: None,
++            edge: None,
              back: facing < 0.0,
              back_mirror: 0,
 +            seams: 0,
@@ -27778,7 +27858,7 @@ index 8da35761a..32df59426 100644
      /// Light the piece (rotation `r`, centre `pos`) with Lighting / Material.
      pub(crate) fn light(&mut self, l: &Lighting, r: &M3, pos: [f64; 3], eye: [f64; 3]) {
          let (t, s) = l.shade([-r[0][2], -r[1][2], -r[2][2]], pos, eye);
-@@ -225,19 +225,21 @@ pub(crate) fn draw_pieces(out: &mut Image, pieces: &[Piece], front: &Image, back
+@@ -225,19 +228,21 @@ pub(crate) fn draw_pieces(out: &mut Image, pieces: &[Piece], front: &Image, back
              if w.abs() < 1e-12 {
                  return None;
              }
@@ -27807,11 +27887,22 @@ index 8da35761a..32df59426 100644
              if cov <= 0.0 {
                  return None;
              }
-@@ -265,6 +267,53 @@ pub(crate) fn draw_pieces(out: &mut Image, pieces: &[Piece], front: &Image, back
+@@ -246,6 +251,10 @@ pub(crate) fn draw_pieces(out: &mut Image, pieces: &[Piece], front: &Image, back
+                 None => {
+                     let tex = if q.back { back.unwrap_or(front) } else { front };
+                     let (u, v) = match (q.back, q.back_mirror) {
++                        _ if q.edge.is_some() => {
++                            let (d, along) = (q.edge.unwrap_or_default(), u - q.c0[0]);
++                            (q.c0[0] + d[0] * along, q.c0[1] + d[1] * along)
++                        }
+                         (true, 1) => (u, 2.0 * q.c0[1] - v),
+                         (true, 2) => (2.0 * q.c0[0] - u, v),
+                         _ => (u, v),
+@@ -265,6 +274,63 @@ pub(crate) fn draw_pieces(out: &mut Image, pieces: &[Piece], front: &Image, back
      );
  }
  
-+/// Find the edges where pieces meet on the picture ([`Piece::seams`]).
++/// Find the edges where pieces, in the order they are drawn, meet on the picture ([`Piece::seams`]).
 +pub(crate) fn mark_seams(pieces: &mut [Piece]) {
 +    // Past this many the pieces are a few pixels wide: all of them reach over.
 +    const MOST: usize = 50_000;
@@ -27847,9 +27938,8 @@ index 8da35761a..32df59426 100644
 +    };
 +    let meets = |i: usize, e: &[f64; 4]| {
 +        let (x, y) = cell(e);
-+        (-1..=1).any(|dy| {
-+            (-1..=1).any(|dx| map.get(&(x + dx, y + dy)).is_some_and(|l| l.iter().any(|&(j, k)| j as usize != i && same(e, &edges[j as usize][k as usize]))))
-+        })
++        let mut near = (-1..=1).flat_map(|dy| (-1..=1).map(move |dx| (x + dx, y + dy))).filter_map(|c| map.get(&c)).flatten();
++        near.any(|&(j, k)| j as usize > i && same(e, &edges[j as usize][k as usize]))
 +    };
 +    pieces.par_iter_mut().enumerate().for_each(|(i, p)| {
 +        if p.seams == 0 {
@@ -27858,20 +27948,37 @@ index 8da35761a..32df59426 100644
 +    });
 +}
 +
++impl Piece {
++    /// Draw it before `face`, the one it is a side of.
++    pub(crate) fn under(&mut self, face: f64) {
++        self.depth = self.depth.max(face + 1e-6);
++    }
++
++    pub(crate) fn depth(&self) -> f64 {
++        self.depth
++    }
++}
++
  pub(crate) fn sort_far_first(pieces: &mut [Piece]) {
      pieces.sort_by(|a, b| b.depth.total_cmp(&a.depth));
  }
 diff --git a/crates/effects/src/sim2/pixels.rs b/crates/effects/src/sim2/pixels.rs
-index 1bd652d26..9cffecc47 100644
+index 1bd652d26..c0c17a481 100644
 --- a/crates/effects/src/sim2/pixels.rs
 +++ b/crates/effects/src/sim2/pixels.rs
-@@ -1,4 +1,4 @@
+@@ -1,6 +1,9 @@
 -use super::pieces::{Cam, Piece, PiecePlan, PieceTex, rot_axis, sort_far_first};
++use crate::sim::Drawn;
++use rayon::iter::{IndexedParallelIterator, IntoParallelRefIterator};
 +use super::pieces::{Cam, Piece, PiecePlan, PieceTex, mark_seams, rot_axis, sort_far_first};
  use super::shatter::{ShatterPlan, shatter_impl};
- use super::{Acc, Buf, EffectCtx, IntoParallelIterator, ParallelIterator, Post, Shape, Sprite, SpritePlan, h, hs, unpremul};
+-use super::{Acc, Buf, EffectCtx, IntoParallelIterator, ParallelIterator, Post, Shape, Sprite, SpritePlan, h, hs, unpremul};
++use crate::sim::CcLook;
++use super::{Acc, Buf, EffectCtx, ParallelIterator, Post, Shape, Sprite, SpritePlan, unpremul};
  
-@@ -8,11 +8,10 @@ use super::{Acc, Buf, EffectCtx, IntoParallelIterator, ParallelIterator, Post, S
+ /// CC Ball Action's Coloring: how a ball takes its colour from the layer under its grid cell.
+ /// An approximation: After Effects' own meaning is not published beyond "how smooth the
+@@ -8,11 +11,10 @@ use super::{Acc, Buf, EffectCtx, IntoParallelIterator, ParallelIterator, Post, S
  /// sample at the cell centre (for compatibility), Smooth averages 16 samples over the cell.
  pub(super) const BALL_COLORING: &[&str] = &["Crisp", "Medium", "Smooth"];
  pub(super) const BALL_COLORING_MEDIUM: u32 = 1;
@@ -27886,7 +27993,7 @@ index 1bd652d26..9cffecc47 100644
  pub(super) const BALL_DISPLACE_PROPERTIES: &[&str] = &["Red", "Green", "Blue", "Brightness", "Saturation", "RGB", "Radius", "Diamond", "Spherize"];
  pub(super) const BALL_DISPLACE_BRIGHTNESS: u32 = 3;
  
-@@ -25,66 +24,92 @@ fn f_or(ctx: &EffectCtx, id: &str, default: f64) -> f64 {
+@@ -25,66 +27,92 @@ fn f_or(ctx: &EffectCtx, id: &str, default: f64) -> f64 {
      ctx.params.values.get(id).map(|v| v.as_f64()).unwrap_or(default)
  }
  
@@ -28029,7 +28136,7 @@ index 1bd652d26..9cffecc47 100644
  }
  
  /// CC Ball Action's balls (far to near), coloured by the layer's pixels.
-@@ -95,47 +120,43 @@ fn ball_action_plan(ctx: &EffectCtx, b: &Buf) -> SpritePlan {
+@@ -95,90 +123,91 @@ fn ball_action_plan(ctx: &EffectCtx, b: &Buf) -> SpritePlan {
      let rot = pr.f("rotation").to_radians();
      let twist_prop = pr.e("twistProperty");
      let twist = pr.f("twistAngle").to_radians();
@@ -28067,7 +28174,7 @@ index 1bd652d26..9cffecc47 100644
 +    // Clamped so huge values stay finite.
 +    let displace = pr.f("displace").clamp(-1024.0, 1024.0);
      let displace_prop = pr.values.get("displaceProperty").map(|v| v.as_enum()).unwrap_or(BALL_DISPLACE_BRIGHTNESS);
-     let seed = ctx.seed.wrapping_mul(0x2545f491);
+-    let seed = ctx.seed.wrapping_mul(0x2545f491);
      let (lw, lh) = (ctx.layer_size[0] as f32, ctx.layer_size[1] as f32);
      let s = b.scale as f32;
 -    let nx = (lw / spacing).ceil().max(1.0) as u32;
@@ -28095,9 +28202,17 @@ index 1bd652d26..9cffecc47 100644
 +        _ => [1.0; 3],
      };
      let maxr = ((lw * lw + lh * lh).sqrt() * 0.5).max(1.0);
-     let mut balls: Vec<(f64, Sprite)> = (0..nx * ny)
-@@ -143,42 +164,43 @@ fn ball_action_plan(ctx: &EffectCtx, b: &Buf) -> SpritePlan {
-         .filter_map(|i| {
+-    let mut balls: Vec<(f64, Sprite)> = (0..nx * ny)
+-        .into_par_iter()
+-        .filter_map(|i| {
++    // Each ball draws fourteen numbers: where Scatter throws it, and others.
++    let mut drawn = Drawn::new();
++    let chance: Vec<([f64; 3], [f64; 8])> = (0..nx * ny).map(|_| (std::array::from_fn(|_| drawn.about()), std::array::from_fn(|_| drawn.one()))).collect();
++    let mut balls: Vec<(f64, Sprite)> = chance
++        .par_iter()
++        .enumerate()
++        .filter_map(|(i, (thrown, others))| {
++            let i = i as u32;
              let gx = (i % nx) as f32 * spacing + spacing * 0.5;
              let gy = (i / nx) as f32 * spacing + spacing * 0.5;
 -            let (sx, sy) = b.to_px([gx as f64, gy as f64]);
@@ -28116,7 +28231,7 @@ index 1bd652d26..9cffecc47 100644
 +            let rgb = c.map(f64::from);
 +            let at = [gx as f64 - cx, gy as f64 - cy];
 +            let (u, v) = (gx as f64 / (lw as f64).max(1.0), gy as f64 / (lh as f64).max(1.0));
-+            let tp = ball_twist(twist_prop, u, v, rgb, at[0].hypot(at[1]) / f64::from(maxr), hs(i, 4, seed) as f64 * 0.5 + 0.5);
++            let tp = ball_twist(twist_prop, u, v, rgb, at[0].hypot(at[1]) / f64::from(maxr), others[0]);
              let ang = rot + twist * tp;
 -            // Scatter: random 3D offsets whose direction drifts with Scatter Motion.
 -            let ph = h(i, 1, seed) * std::f32::consts::TAU + instab;
@@ -28128,9 +28243,9 @@ index 1bd652d26..9cffecc47 100644
 -                let v = ball_displace_value(displace_prop, c, gx, gy, lw, lh, maxr);
 -                p0[2] -= f64::from(displace / 100.0 * (v - 0.5) * 2.0 * maxr);
 +            // Scatter: up to 2 px each way per unit, in a direction that turns with Scatter Motion.
-+            let (ox, oy) = (hs(i, 1, seed) * scatter * 2.0, hs(i, 2, seed) * scatter * 2.0);
++            let (ox, oy) = (thrown[0] as f32 * scatter * 2.0, thrown[1] as f32 * scatter * 2.0);
 +            let (si, ci) = instab.sin_cos();
-+            let off = [(ox * ci - oy * si) as f64, (ox * si + oy * ci) as f64, (scatter * 2.0 * hs(i, 3, seed)) as f64];
++            let off = [(ox * ci - oy * si) as f64, (ox * si + oy * ci) as f64, (scatter * 2.0) as f64 * thrown[2]];
 +            let to = if displace == 0.0 { [at[0], at[1], 0.0] } else { ball_displaced(displace_prop, displace, at, rgb, lw as f64, lh as f64) };
 +            let mut q: [f64; 3] = std::array::from_fn(|k| to[k] + off[k]);
 +            for (k, turn) in turns.into_iter().enumerate().filter(|(_, turn)| *turn != 0.0) {
@@ -28163,9 +28278,60 @@ index 1bd652d26..9cffecc47 100644
  }
  
  // CC Pixel Polly
-@@ -203,46 +225,60 @@ fn pixel_polly_plan(ctx: &EffectCtx, b: &Buf) -> Option<PiecePlan> {
+@@ -190,7 +219,43 @@ pub(super) fn pixel_polly(ctx: &EffectCtx, b: Buf) -> Buf {
+     }
+ }
+ 
+-/// CC Pixel Polly's pieces, `None` before Start Time (the layer as is).
++/// The outline CC Pixel Polly fills for a piece with the corners `p` (in pixels): After Effects goes by whole lines and
++/// rows, half a pixel off, and ends them a pixel later, to the right and below.
++fn filled(p: &[[f64; 2]]) -> Vec<[f64; 2]> {
++    let n = p.len();
++    let area: f64 = (0..n).map(|i| p[i][0] * p[(i + 1) % n][1] - p[(i + 1) % n][0] * p[i][1]).sum();
++    // Each side moved, as a point and its way.
++    let sides: Vec<([f64; 2], [f64; 2])> = (0..n)
++        .map(|i| {
++            let (a, b) = (p[i], p[(i + 1) % n]);
++            let way = [b[0] - a[0], b[1] - a[1]];
++            // (Out of the piece.)
++            let out = if area > 0.0 { [way[1], -way[0]] } else { [-way[1], way[0]] };
++            let by = match (out[0].abs() >= out[1].abs(), if out[0].abs() >= out[1].abs() { out[0] > 0.0 } else { out[1] > 0.0 }) {
++                (true, false) => [0.0, -0.5],
++                (true, true) => [1.0, -0.5],
++                (false, false) => [-0.5, 0.0],
++                (false, true) => [-0.5, 1.0],
++            };
++            ([a[0] + by[0], a[1] + by[1]], way)
++        })
++        .collect();
++    (0..n)
++        .map(|i| {
++            let ((a, u), (b, v)) = (sides[(i + n - 1) % n], sides[i]);
++            let cross = u[0] * v[1] - u[1] * v[0];
++            let t = ((b[0] - a[0]) * v[1] - (b[1] - a[1]) * v[0]) / if cross.abs() < 1e-9 { 1e-9 } else { cross };
++            let q = [a[0] + u[0] * t, a[1] + u[1] * t];
++            // (A thin piece would get a long spike.)
++            let (dx, dy) = (q[0] - p[i][0], q[1] - p[i][1]);
++            let k = (4.0 / dx.hypot(dy).max(1e-9)).min(1.0);
++            [p[i][0] + dx * k, p[i][1] + dy * k]
++        })
++        .collect()
++}
++
++/// CC Pixel Polly's pieces, `None` before Start Time (the layer as is). All of it, chance included, is After
++/// Effects 26.0's own.
+ fn pixel_polly_plan(ctx: &EffectCtx, b: &Buf) -> Option<PiecePlan> {
+     let pr = ctx.params;
+     let t = ctx.time - pr.f("startTime");
+@@ -199,64 +264,98 @@ fn pixel_polly_plan(ctx: &EffectCtx, b: &Buf) -> Option<PiecePlan> {
+     }
+     let force = pr.f("force");
+     let gravity = pr.f("gravity");
+-    let spin = pr.f("spinning").to_radians();
++    let spin = pr.f("spinning").to_radians() * t;
      let fc = pr.v2("forceCenter");
-     let dir_rand = pr.f("directionRandomness") / 100.0;
+-    let dir_rand = pr.f("directionRandomness") / 100.0;
++    let dir_rand = (pr.f("directionRandomness") / 100.0).clamp(0.0, 1.0);
      let spd_rand = pr.f("speedRandomness") / 100.0;
 -    let g = pr.f("gridSpacing").max(1.0);
 +    // Pieces are twice the Grid Spacing across.
@@ -28173,49 +28339,49 @@ index 1bd652d26..9cffecc47 100644
 +    let g = 2.0 * half;
      let object = pr.e("object");
      let depth_sort = pr.b("enableDepthSort");
-     let seed = ctx.seed.wrapping_mul(0x632be5ab);
+-    let seed = ctx.seed.wrapping_mul(0x632be5ab);
      let [lw, lh] = ctx.layer_size;
      let s = b.scale;
 -    let cam = Cam { c: [b.offset[0] + lw * 0.5 * s, b.offset[1] + lh * 0.5 * s], d: 2.0 * lw.max(lh) * s };
 -    let nx = (lw / g).ceil().max(1.0) as u32;
 -    let ny = (lh / g).ceil().max(1.0) as u32;
 +    let cam = Cam { c: [b.offset[0] + lw * 0.5 * s, b.offset[1] + lh * 0.5 * s], d: lw * s };
-+    // The pieces' rows start half a piece above the layer. Every other row of triangles stands half a piece
-+    // to the side, so that they all share their corners.
-+    let (nx, ny) = (((lw + half) / g).ceil().max(1.0) as u32 + 1, ((lh + half) / g).ceil().max(1.0) as u32);
++    // The rows start half a piece above the layer. A row of triangles has one every half piece, by turns with its
++    // wide side up and down.
      let tri = object <= 1;
      let textured = object == 1 || object == 3;
 -    let maxd = lw.max(lh);
++    let step = if tri { half } else { g };
++    let (nx, ny) = ((lw / step).ceil().max(1.0) as u32 + 1, ((lh + half) / g).ceil().max(1.0) as u32);
 +    let diag = lw.hypot(lh);
      let src = &b.img;
-     let per = if tri { 2 } else { 1 };
-     let mut pieces: Vec<Piece> = (0..nx * ny * per)
-         .into_par_iter()
-         .filter_map(|i| {
-             let cell = i / per;
+-    let per = if tri { 2 } else { 1 };
+-    let mut pieces: Vec<Piece> = (0..nx * ny * per)
+-        .into_par_iter()
+-        .filter_map(|i| {
+-            let cell = i / per;
 -            let (x0, y0) = ((cell % nx) as f64 * g, (cell / nx) as f64 * g);
 -            let poly: Vec<[f64; 2]> = if !tri {
 -                vec![[x0, y0], [x0 + g, y0], [x0 + g, y0 + g], [x0, y0 + g]]
-+            let (col, row) = (f64::from(cell % nx), cell / nx);
-+            let (y0, y1) = (f64::from(row) * g - half, f64::from(row) * g + half);
-+            // The corners along the piece's top edge and its bottom edge.
-+            let (top, bottom) = if row % 2 == 0 { (g, half) } else { (half, g) };
-+            let (top, bottom) = (col * g - top, col * g - bottom);
-+            let (poly, x): (Vec<[f64; 2]>, f64) = if !tri {
-+                (vec![[col * g - half, y0], [col * g + half, y0], [col * g + half, y1], [col * g - half, y1]], col * g)
-             } else if i % 2 == 0 {
+-            } else if i % 2 == 0 {
 -                vec![[x0, y0], [x0 + g, y0], [x0, y0 + g]]
-+                (vec![[top, y0], [top + g, y0], [top + half, y1]], top + half)
-             } else {
+-            } else {
 -                vec![[x0 + g, y0], [x0 + g, y0 + g], [x0, y0 + g]]
-+                (vec![[bottom, y1], [bottom + half, y0], [bottom + g, y1]], bottom + half)
-+            };
-+            // They turn about, and are thrown from, the middle of the row.
-+            let c = [x, 0.5 * (y0 + y1)];
-+            // Away from Force Center, more or less in depth; the force throws near and far pieces alike.
-+            let unit = |v: [f64; 3]| {
-+                let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-9);
-+                v.map(|v| v / l)
++    let mut drawn = Drawn::new();
++    // Each piece draws thirteen numbers: three for a way of its own, three for its turns and one for its speed.
++    let chance: Vec<([f64; 3], [f64; 3], f64)> =
++        (0..nx * ny).map(|_| (std::array::from_fn(|_| drawn.about()), std::array::from_fn(|_| drawn.about()), drawn.one())).collect();
++    let mut pieces: Vec<(f64, Piece)> = chance
++        .par_iter()
++        .enumerate()
++        .filter_map(|(i, (own, turns, speed))| {
++            let (col, row) = (i as u32 % nx, i as u32 / nx);
++            // It turns about, and is thrown from, the middle of the row.
++            let c = [f64::from(col) * step, f64::from(row) * g];
++            let poly: Vec<[f64; 2]> = match (tri, (col + row) % 2) {
++                (false, _) => vec![[-half, -half], [half, -half], [half, half], [-half, half]],
++                (true, 1) => vec![[-half, -half], [half, -half], [0.0, half]],
++                (true, _) => vec![[-half, half], [0.0, -half], [half, half]],
              };
 -            let c = [poly.iter().map(|v| v[0]).sum::<f64>() / poly.len() as f64, poly.iter().map(|v| v[1]).sum::<f64>() / poly.len() as f64];
 -            let (dx, dy) = (c[0] - fc[0], c[1] - fc[1]);
@@ -28224,26 +28390,65 @@ index 1bd652d26..9cffecc47 100644
 -            let speed = force / 100.0 * 0.6 * maxd / (1.0 + dist / (0.5 * maxd)) * (1.0 + spd_rand * hs(i, 2, seed) as f64);
 -            let vz = -speed * 0.5 * h(i, 3, seed) as f64;
 -            let pos = [c[0] + ang.cos() * speed * t, c[1] + ang.sin() * speed * t + 0.5 * gravity * 0.5 * lh * t * t, vz * t];
-+            let deep = 0.125 * lw * (hs(i, 3, seed) + hs(i, 8, seed)) as f64;
-+            let away = unit([c[0] - fc[0], c[1] - fc[1], deep]);
-+            let other = unit(ball_point(i, seed ^ 0x9e37, 1.0));
-+            let k = dir_rand.clamp(0.0, 1.0);
-+            let dir = if k > 0.0 { unit(std::array::from_fn(|a| away[a] * (1.0 - k) + other[a] * k)) } else { away };
-+            let speed = force * 0.0025 * diag * (1.0 + 2.0 * spd_rand) * (1.0 - spd_rand * (1.0 - h(i, 2, seed) as f64));
-+            let far = speed * t;
-+            let pos = [c[0] + dir[0] * far, c[1] + dir[1] * far + 0.5 * gravity * diag * t * t, dir[2] * far];
-             let axis = [hs(i, 4, seed) as f64, hs(i, 5, seed) as f64, hs(i, 6, seed) as f64];
+-            let axis = [hs(i, 4, seed) as f64, hs(i, 5, seed) as f64, hs(i, 6, seed) as f64];
 -            let r = rot_axis(axis, t * (std::f64::consts::PI * h(i, 7, seed) as f64 + spin));
-+            let r = rot_axis(axis, t * spin * hs(i, 7, seed) as f64);
-             let tex: Vec<[f32; 2]> = poly.iter().map(|v| [(v[0] * s + b.offset[0]) as f32, (v[1] * s + b.offset[1]) as f32]).collect();
-             let c0 = [(c[0] * s + b.offset[0]) as f32, (c[1] * s + b.offset[1]) as f32];
+-            let tex: Vec<[f32; 2]> = poly.iter().map(|v| [(v[0] * s + b.offset[0]) as f32, (v[1] * s + b.offset[1]) as f32]).collect();
+-            let c0 = [(c[0] * s + b.offset[0]) as f32, (c[1] * s + b.offset[1]) as f32];
++            let poly: Vec<[f64; 2]> = poly.iter().map(|v| [c[0] + v[0], c[1] + v[1]]).collect();
++            // Away from Force Center, more or less in depth; Direction Randomness leads over to its own way.
++            let own = own.map(|v| v * 0.25 * lw);
++            let away = [c[0] - fc[0], c[1] - fc[1]];
++            let way = [away[0] + (own[0] - away[0]) * dir_rand, away[1] + (own[1] - away[1]) * dir_rand, own[2]];
++            let far = (way[0] * way[0] + way[1] * way[1] + way[2] * way[2]).sqrt().max(1e-9);
++            let speed = force * 0.0025 * diag * (1.0 + 2.0 * spd_rand) * (1.0 - spd_rand * (1.0 - speed));
++            let pos: [f64; 3] = std::array::from_fn(|q| c.get(q).copied().unwrap_or(0.0) + way[q] / far * speed * t);
++            let pos = [pos[0], pos[1] + 0.5 * gravity * diag * t * t, pos[2]];
++            // It turns about x, then y, then the axis into the picture, and only its middle is seen in perspective.
++            let mut r = rot_axis([1.0, 0.0, 0.0], turns[0] * spin);
++            for (axis, turn) in [([0.0, 1.0, 0.0], turns[1]), ([0.0, 0.0, 1.0], turns[2])] {
++                r = crate::card3d::mat_mul(&rot_axis(axis, turn * spin), &r);
++            }
++            // Light from the lower right: a piece that leans away from it is darker, one that leans to it paler.
++            let lean = 0.375 * std::f64::consts::FRAC_1_SQRT_2 * (r[0][2] + r[1][2]) * r[2][2].signum();
++            r[2] = [0.0, 0.0, r[2][2]];
++            let on = |v: [f64; 2]| -> [f32; 2] { std::array::from_fn(|q| (v[q] * s + b.offset[q]) as f32) };
++            let c0 = on(c);
              let posb = [pos[0] * s + b.offset[0], pos[1] * s + b.offset[1], pos[2] * s];
++            // Its corners on the picture, as After Effects fills them, and back on the layer.
++            let near = cam.d / (cam.d + posb[2]).max(1e-6);
++            let turn = |v: [f64; 2]| [(r[0][0] * v[0] + r[0][1] * v[1]) * near * s, (r[1][0] * v[0] + r[1][1] * v[1]) * near * s];
++            let det = (r[0][0] * r[1][1] - r[0][1] * r[1][0]) * near * s;
++            let back = |v: [f64; 2]| [(r[1][1] * v[0] - r[0][1] * v[1]) / det, (r[0][0] * v[1] - r[1][0] * v[0]) / det];
++            let corners: Vec<[f64; 2]> = poly.iter().map(|v| turn([v[0] - c[0], v[1] - c[1]])).collect();
++            let grown = if det.abs() > 1e-3 { filled(&corners).into_iter().map(back).map(|v| [c[0] + v[0], c[1] + v[1]]).collect() } else { poly };
++            let tex: Vec<[f32; 2]> = grown.into_iter().map(on).collect();
              let mut pc = Piece::new(&tex, c0, &r, posb, cam)?;
 -            pc.shade = 0.35 + 0.65 * Piece::facing(&r);
++            pc.tint = [1.0 - lean.abs() as f32; 3];
++            pc.spec = [(-lean).max(0.0) as f32; 3];
              if !textured {
-                 let (cc, a) = unpremul(src.sample_bilinear(c0[0] as f64, c0[1] as f64));
+-                let (cc, a) = unpremul(src.sample_bilinear(c0[0] as f64, c0[1] as f64));
++                // It takes the colour at its middle, if that lies on the layer.
++                if c[0] >= lw || c[1] >= lh {
++                    return None;
++                }
++                let at: [f64; 2] = std::array::from_fn(|q| (c0[q] as f64).max(b.offset[q] + 0.5));
++                let (cc, a) = unpremul(src.sample_bilinear(at[0], at[1]));
                  if a <= 0.0 {
-@@ -257,6 +293,7 @@ fn pixel_polly_plan(ctx: &EffectCtx, b: &Buf) -> Option<PiecePlan> {
+                     return None;
+                 }
+                 pc.flat = Some(cc);
+                 pc.alpha = a;
+             }
+-            Some(pc)
++            Some((own[2], pc))
+         })
+         .collect();
++    if depth_sort {
++        // (Of two as far away the one whose own way leads deeper lies on top.)
++        pieces.sort_by(|a, b| a.0.total_cmp(&b.0));
++    }
++    let mut pieces: Vec<Piece> = pieces.into_iter().map(|p| p.1).collect();
      if depth_sort {
          sort_far_first(&mut pieces);
      }
@@ -28251,58 +28456,54 @@ index 1bd652d26..9cffecc47 100644
      Some(PiecePlan { pieces, front: PieceTex::Layer, back: None })
  }
  
-@@ -269,6 +306,14 @@ pub(super) fn scatterize(ctx: &EffectCtx, b: Buf) -> Buf {
-     }
- }
- 
-+/// A random point of a ball of radius `r`, every part of it alike.
-+fn ball_point(i: u32, seed: u32, r: f64) -> [f64; 3] {
-+    let z = hs(i, 1, seed) as f64;
-+    let (s, c) = (hs(i, 2, seed) as f64 * std::f64::consts::PI).sin_cos();
-+    let (flat, r) = ((1.0 - z * z).max(0.0).sqrt(), r * (h(i, 3, seed) as f64).cbrt());
-+    [flat * c * r, flat * s * r, z * r]
-+}
-+
- /// CC Scatterize's pixel dots, `None` when nothing moves (the layer as is).
- fn scatterize_plan(ctx: &EffectCtx, b: &Buf) -> Option<SpritePlan> {
-     let pr = ctx.params;
-@@ -278,13 +323,21 @@ fn scatterize_plan(ctx: &EffectCtx, b: &Buf) -> Option<SpritePlan> {
+@@ -278,37 +377,53 @@ fn scatterize_plan(ctx: &EffectCtx, b: &Buf) -> Option<SpritePlan> {
      if scatter == 0.0 && right == 0.0 && left == 0.0 {
          return None;
      }
 -    let add = pr.e("transferMode") == 1;
+-    let seed = ctx.seed.wrapping_mul(0x7feb352d);
 +    let acc = match pr.e("transferMode") {
 +        1 | 3 => Acc::Add,
 +        2 => Acc::Screen,
 +        _ => Acc::Over,
 +    };
-     let seed = ctx.seed.wrapping_mul(0x7feb352d);
      let s = b.scale;
      let (w, hh) = (b.img.width, b.img.height);
      let (cx, cy) = (b.offset[0] + ctx.layer_size[0] * 0.5 * s, b.offset[1] + ctx.layer_size[1] * 0.5 * s);
 -    let half = (ctx.layer_size[0] * 0.5 * s).max(1.0);
 -    let d = 2.0 * ctx.layer_size[0].max(ctx.layer_size[1]) * s;
-+    // Fitted to an After Effects frame (Scatter 40, Right Twist 180 in 640 × 360): the dots fly
-+    // up to two and a half times Scatter into every direction of space, then the layer is twisted
-+    // about its horizontal middle, evenly from the left edge's angle to the right edge's, seen from
-+    // a layer's width away.
++    // As After Effects 26.0 does it: every dot flies twice Scatter in pixels, its own way (three numbers it draws),
++    // then the layer is twisted about its horizontal middle, evenly from the left edge's angle to the right edge's,
++    // seen from a layer's width away.
 +    let wide = (ctx.layer_size[0] * s).max(1.0);
 +    let d = wide;
      let src = &b.img;
-     let sprites: Vec<Sprite> = (0..w * hh)
-         .into_par_iter()
-@@ -294,21 +347,20 @@ fn scatterize_plan(ctx: &EffectCtx, b: &Buf) -> Option<SpritePlan> {
+-    let sprites: Vec<Sprite> = (0..w * hh)
+-        .into_par_iter()
+-        .filter_map(|i| {
+-            let px = src.data[i as usize];
++    let mut drawn = Drawn::new();
++    let ways: Vec<[f32; 3]> = (0..w * hh).map(|_| std::array::from_fn(|_| (drawn.one() * 2.0 - 1.0) as f32)).collect();
++    let mut keyed: Vec<(f64, Sprite)> = ways
++        .par_iter()
++        .enumerate()
++        .filter_map(|(i, way)| {
++            let px = src.data[i];
++            let i = i as u32;
+             if px[3] <= 0.0 {
                  return None;
              }
-             let (x, y) = ((i % w) as f64 + 0.5, (i / w) as f64 + 0.5);
+-            let (x, y) = ((i % w) as f64 + 0.5, (i / w) as f64 + 0.5);
 -            // Twist about the horizontal axis through the centre, growing towards each side.
 -            let k = ((x - cx) / half).abs().min(1.0);
 -            let ang = if x < cx { left } else { right } * k;
 -            let (sa, ca) = ang.sin_cos();
 -            let (yy, zz) = ((y - cy) * ca, (y - cy) * sa);
++            let (x, y) = (f64::from(i % w), f64::from(i / w));
 +            let k = ((x - cx) / wide + 0.5).clamp(0.0, 1.0);
 +            let (sa, ca) = (left + (right - left) * k).sin_cos();
-+            let j = ball_point(i, seed, scatter as f64 * 2.5 * s);
++            let far = 2.0 * f64::from(scatter) * s / f64::from((way[0] * way[0] + way[1] * way[1] + way[2] * way[2]).sqrt().max(1e-6));
++            let j = [f64::from(way[0]) * far, f64::from(way[1]) * far, -f64::from(way[2]) * far];
 +            let (ly, lz) = (y - cy + j[1], j[2]);
 +            let (yy, zz) = (ly * ca - lz * sa, ly * sa + lz * ca);
              let persp = d / (d + zz).max(d * 0.05);
@@ -28314,11 +28515,17 @@ index 1bd652d26..9cffecc47 100644
 +            let sy = cy + yy * persp;
              let (c, a) = unpremul(px);
 -            Some(Sprite::new(sx as f32, sy as f32, 0.6 * persp as f32, [c[0], c[1], c[2], a], Shape::Disc))
-+            // Every dot is a pixel large, wherever it lies between them.
-+            Some(Sprite::new(sx as f32, sy as f32, 0.5, [c[0], c[1], c[2], a], Shape::Disc))
++            // Every dot is a pixel large, wherever it lies between them, and none lies partly outside.
++            if sx < 0.0 || sy < 0.0 || sx >= f64::from(w - 1) || sy >= f64::from(hh - 1) {
++                return None;
++            }
++            Some((zz, Sprite::new(sx as f32 + 0.5, sy as f32 + 0.5, 0.5, [c[0], c[1], c[2], a], Shape::Cc { look: CcLook::Dot, dx: 0.0, dy: 0.0 })))
          })
          .collect();
 -    Some(SpritePlan { sprites, tints: vec![], acc: if add { Acc::Add } else { Acc::Over }, post: Post::Replace })
++    // After Effects lays the far dots first, so a nearer one covers them.
++    keyed.sort_by(|a, b| b.0.total_cmp(&a.0));
++    let sprites = keyed.into_iter().map(|k| k.1).collect();
 +    Some(SpritePlan { sprites, tints: vec![], acc, post: Post::Replace })
  }
  
@@ -28366,7 +28573,7 @@ index 5e73920dc..ded962336 100644
              .chain(crate::card3d::material_params(0.75))
              .chain([p("randomSeed", "Random Seed", num(0.0), slider(0.0, 10_000.0, 0.0, 1000.0, 0))])
 diff --git a/crates/effects/src/sim2/shatter.rs b/crates/effects/src/sim2/shatter.rs
-index 63bb04aec..a217bbee4 100644
+index 63bb04aec..9334cd74d 100644
 --- a/crates/effects/src/sim2/shatter.rs
 +++ b/crates/effects/src/sim2/shatter.rs
 @@ -1,4 +1,4 @@
@@ -28476,7 +28683,7 @@ index 63bb04aec..a217bbee4 100644
              let (rs, pos): (M3, [f64; 3]) = if steps == [0, 1, 2] {
                  (std::array::from_fn(|k| [r[k][0] * sx, r[k][1] * sy, r[k][2]]), [bx + mv[0], by + mv[1], mv[2]])
              } else {
-@@ -130,11 +158,265 @@ pub(super) fn card_dance_plan(ctx: &EffectCtx, b: &Buf) -> PiecePlan {
+@@ -130,11 +158,473 @@ pub(super) fn card_dance_plan(ctx: &EffectCtx, b: &Buf) -> PiecePlan {
          })
          .collect();
      sort_far_first(&mut pieces);
@@ -28486,8 +28693,7 @@ index 63bb04aec..a217bbee4 100644
  
 -/// Shatter's Pattern options; the last, Custom, takes its pieces from Custom Shatter Map.
 -pub(super) const SHATTER_PATTERNS: &[&str] = &["Bricks", "Glass", "Hexagons", "Squares", "Triangles", "Custom"];
-+/// Shatter's Pattern options; Custom takes its pieces from Custom Shatter Map. (After Effects' Crescents, Eggs,
-+/// Js and Puzzle are not here: pieces are convex.)
++/// Shatter's Pattern options; Custom takes its pieces from Custom Shatter Map.
 +pub(super) const SHATTER_PATTERNS: &[&str] = &[
 +    "Bricks",
 +    "Glass",
@@ -28506,145 +28712,267 @@ index 63bb04aec..a217bbee4 100644
 +    "Squares & Triangles",
 +    "Stars & Triangles",
 +    "Triangles 2",
++    "Crescents",
++    "Eggs",
++    "Js",
++    "Puzzle",
 +];
 +const CUSTOM_PATTERN: u32 = 5;
 +
-+/// The cells of the patterns after Custom, for the lattice squares `i0..=i1` × `j0..=j1` of side `cell`.
-+fn more_cells(kind: u32, cell: f64, [i0, i1, j0, j1]: [i64; 4], seed: u32, out: &mut Vec<Vec<[f64; 2]>>) {
-+    let c = cell;
-+    let mut add = |x: f64, y: f64, pts: &[[f64; 2]]| out.push(pts.iter().map(|p| [x + p[0] * c, y + p[1] * c]).collect());
++/// The pieces of the patterns after Custom, for the lattice squares `i0..=i1` × `j0..=j1` of side `c`. Read off
++/// After Effects 26.0 frames at Repetitions 3, to a hundredth of a cell.
++fn more_cells(kind: u32, c: f64, [i0, i1, j0, j1]: [i64; 4], seed: u32, out: &mut Vec<Vec<[f64; 2]>>) {
++    // One in `unit`ths of a cell.
++    let mut add = |x: f64, y: f64, unit: f64, pts: &[[f64; 2]]| out.push(pts.iter().map(|p| [(x + p[0] / unit) * c, (y + p[1] / unit) * c]).collect());
 +    let h3 = 3f64.sqrt() / 2.0;
-+    // Rows of lattices less than a cell apart.
++    // Rows of lattices of another height than a cell.
 +    let rows = |step: f64| ((j0 as f64 / step).floor() as i64 - 1, (j1 as f64 / step).ceil() as i64 + 1);
 +    match kind {
-+        // A square standing on its corner, cut in four round a smaller one, between corner triangles.
-+        6 => {
++        // The Carpenter's Wheel: four large squares, more around them and halves of some in the corners. (What
++        // lies further out than After Effects' frames show is ours.)
++        6 => carpenters_wheel([i0, i1, j0, j1], &mut add),
++        // Rows of arrow heads.
++        7 => {
++            let (r0, r1) = rows(4.0 / 3.0);
++            for r in r0..=r1 {
++                for i in i0 - 1..=i1 {
++                    add(i as f64, r as f64 * 4.0 / 3.0, 3.0, &[[0.0, 0.0], [3.0, 0.0], [4.0, 2.0], [3.0, 4.0], [0.0, 4.0], [1.0, 2.0]]);
++                }
++            }
++        }
++        // Bricks three times (twice) as long as they are wide, up one slope and down the other.
++        8 | 9 => herringbone(kind, [i0, i1, j0, j1], &mut add),
++        10 => {
 +            for j in j0..=j1 {
 +                for i in i0..=i1 {
-+                    let (x, y) = (i as f64 * c, j as f64 * c);
-+                    add(x, y, &[[0.25, 0.25], [0.75, 0.25], [0.75, 0.75], [0.25, 0.75]]);
-+                    add(x, y, &[[0.5, 0.0], [0.75, 0.25], [0.25, 0.25]]);
-+                    add(x, y, &[[1.0, 0.5], [0.75, 0.75], [0.75, 0.25]]);
-+                    add(x, y, &[[0.5, 1.0], [0.25, 0.75], [0.75, 0.75]]);
-+                    add(x, y, &[[0.0, 0.5], [0.25, 0.25], [0.25, 0.75]]);
-+                    add(x, y, &[[0.0, 0.0], [0.5, 0.0], [0.0, 0.5]]);
-+                    add(x, y, &[[1.0, 0.0], [1.0, 0.5], [0.5, 0.0]]);
-+                    add(x, y, &[[1.0, 1.0], [0.5, 1.0], [1.0, 0.5]]);
-+                    add(x, y, &[[0.0, 1.0], [0.0, 0.5], [0.5, 1.0]]);
-+                }
-+            }
-+        }
-+        // Slanted bars, their slant turning from column to column.
-+        7 => {
-+            let (r0, r1) = rows(0.4);
-+            for r in r0..=r1 {
-+                for i in i0..=i1 {
-+                    let (x, y) = (i as f64 * c, r as f64 * 0.4 * c);
-+                    add(x, y, &[[0.0, 0.0], [0.5, -0.3], [0.5, 0.1], [0.0, 0.4]]);
-+                    add(x, y, &[[0.5, -0.3], [1.0, 0.0], [1.0, 0.4], [0.5, 0.1]]);
-+                }
-+            }
-+        }
-+        // Bricks two (three) long, laid across and along by turns.
-+        8 | 9 => {
-+            let long = if kind == 8 { 2i64 } else { 3 };
-+            let unit = 1.0 / long as f64;
-+            for y in j0 * long - long..=j1 * long + long {
-+                for x in i0 * long - long..=i1 * long + long {
-+                    let t = (x - y).rem_euclid(2 * long);
-+                    let at = [x as f64 * unit * c, y as f64 * unit * c];
-+                    if t == 0 {
-+                        add(at[0], at[1], &[[0.0, 0.0], [1.0, 0.0], [1.0, unit], [0.0, unit]]);
-+                    } else if t == 2 * long - 1 {
-+                        add(at[0], at[1], &[[0.0, 0.0], [unit, 0.0], [unit, 1.0], [0.0, 1.0]]);
++                    let (x, y) = (i as f64, j as f64);
++                    for d in [0.0, 0.5] {
++                        add(x + d, y + d, 6.0, &[[-1.0, -2.0], [1.0, -2.0], [2.0, -1.0], [2.0, 1.0], [1.0, 2.0], [-1.0, 2.0], [-2.0, 1.0], [-2.0, -1.0]]);
++                        add(x + d, y + 0.5 - d, 6.0, &[[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]]);
 +                    }
 +                }
 +            }
 +        }
-+        10 => {
-+            let k = 1.0 - std::f64::consts::FRAC_1_SQRT_2;
-+            for j in j0..=j1 {
-+                for i in i0..=i1 {
-+                    let (x, y) = (i as f64 * c, j as f64 * c);
-+                    add(x, y, &[[k, 0.0], [1.0 - k, 0.0], [1.0, k], [1.0, 1.0 - k], [1.0 - k, 1.0], [k, 1.0], [0.0, 1.0 - k], [0.0, k]]);
-+                    add(x, y, &[[-k, 0.0], [0.0, -k], [k, 0.0], [0.0, k]]);
-+                }
-+            }
-+        }
-+        // Large squares with small ones over their corners.
++        // Large squares that share a corner: the shared bit is a piece of its own.
 +        11 => {
-+            let (a, b) = (2.0 / 3.0, 1.0 / 3.0);
 +            let n = (i1 - i0).max(j1 - j0) + 2;
-+            for q in -2 * n..=2 * n {
++            for q in -n..=n {
 +                for p in -2 * n..=2 * n {
-+                    let (u, v) = (p as f64 * a - q as f64 * b, p as f64 * b + q as f64 * a);
-+                    if u < i0 as f64 - 1.0 || u > i1 as f64 + 1.0 || v < j0 as f64 - 1.0 || v > j1 as f64 + 1.0 {
++                    let (x, y) = ((6 * p + 9 * q) as f64 / 7.0, (6 * q - 3 * p) as f64 / 7.0);
++                    if x < i0 as f64 - 1.0 || x > i1 as f64 + 1.0 || y < j0 as f64 - 1.0 || y > j1 as f64 + 1.0 {
 +                        continue;
 +                    }
-+                    add(u * c, v * c, &[[0.0, 0.0], [a, 0.0], [a, a], [0.0, a]]);
-+                    add(u * c, v * c, &[[a, 0.0], [a + b, 0.0], [a + b, b], [a, b]]);
++                    add(x, y, 7.0, &[[-3.0, -3.0], [0.0, -3.0], [0.0, 0.0], [-3.0, 0.0]]);
++                    add(x, y, 7.0, &[[0.0, -3.0], [3.0, -3.0], [3.0, 3.0], [-3.0, 3.0], [-3.0, 0.0], [0.0, 0.0]]);
++                    add(x, y, 7.0, &[[-6.0, -6.0], [0.0, -6.0], [0.0, -3.0], [-3.0, -3.0], [-3.0, 0.0], [-6.0, 0.0]]);
 +                }
 +            }
 +        }
-+        // Boards three long, each row pushed along at random.
++        // Boards five cells long; where they meet is known of the dozen rows in the middle.
 +        12 => {
++            const MEET: [f64; 12] = [1.75, 0.5, 1.5, 0.0, 2.0, 0.75, 0.25, 2.5, 1.5, 2.0, 0.75, 2.25];
 +            let (r0, r1) = rows(0.25);
 +            for r in r0..=r1 {
-+                let push = h(r as u32, 31, seed) as f64;
-+                for i in (i0 - 2).div_euclid(2) - 1..=i1.div_euclid(2) + 1 {
-+                    add((i as f64 + push) * 2.0 * c, r as f64 * 0.25 * c, &[[0.0, 0.0], [2.0, 0.0], [2.0, 0.25], [0.0, 0.25]]);
++                let push = usize::try_from(r + 6).ok().and_then(|k| MEET.get(k).copied()).unwrap_or_else(|| (20.0 * h(r as u32, 31, seed) as f64).floor() * 0.25);
++                for i in (i0 - 3).div_euclid(5) - 1..=i1.div_euclid(5) + 1 {
++                    add(i as f64 * 5.0 + push, r as f64 * 0.25, 4.0, &[[0.0, 0.0], [20.0, 0.0], [20.0, 1.0], [0.0, 1.0]]);
 +                }
 +            }
 +        }
-+        // Hexagons cut into three rhombi, or with the triangles between them.
-+        13 | 15 => {
-+            let r = if kind == 13 { 1.0 / 3f64.sqrt() } else { 0.5 };
-+            let (r0, r1) = rows(h3);
-+            for j in r0..=r1 {
-+                for i in i0 - 1..=i1 + 1 {
-+                    let (x, y) = ((i as f64 + if j.rem_euclid(2) == 1 { 0.5 } else { 0.0 }) * c, j as f64 * h3 * c);
-+                    if kind == 13 {
-+                        let v = |k: i64| {
-+                            let a = (k as f64 + 0.5) * std::f64::consts::PI / 3.0;
-+                            [r * a.cos(), r * a.sin()]
-+                        };
-+                        for k in [0, 2, 4] {
-+                            add(x, y, &[[0.0, 0.0], v(k), v(k + 1), v(k + 2)]);
-+                        }
-+                    } else {
-+                        let v: Vec<[f64; 2]> = (0..6).map(|k| k as f64 * std::f64::consts::PI / 3.0).map(|a| [r * a.cos(), r * a.sin()]).collect();
-+                        // (Hexagons touching at their corners, a triangle above and below every joint.)
-+                        add(x, y, &v);
-+                        add(x, y, &[[0.5, 0.0], [0.75, h3 * 0.5], [0.25, h3 * 0.5]]);
-+                        add(x, y, &[[0.5, 0.0], [0.25, -h3 * 0.5], [0.75, -h3 * 0.5]]);
++        // Hexagons cut into three rhombi.
++        13 => {
++            let (r0, r1) = rows(4.0 / 3.0 * h3);
++            for i in i0..=i1 {
++                for r in r0..=r1 {
++                    let y = (r as f64 + if i.rem_euclid(2) == 1 { 0.5 } else { 0.0 }) * 4.0 / 3.0 * h3;
++                    let v = |k: i64| {
++                        let a = k as f64 * std::f64::consts::PI / 3.0;
++                        [2.0 * a.cos(), 2.0 * a.sin()]
++                    };
++                    for k in [1, 3, 5] {
++                        add(i as f64, y, 3.0, &[[0.0, 0.0], v(k), v(k + 1), v(k + 2)]);
 +                    }
 +                }
 +            }
 +        }
-+        // A row of squares, a row of triangles.
++        // Two kinds of small squares, and two hooks around them.
 +        14 => {
-+            let step = 0.5 + h3 * 0.5;
-+            let (r0, r1) = rows(step);
-+            for r in r0..=r1 {
-+                let shift = if r.rem_euclid(2) == 1 { 0.25 } else { 0.0 };
-+                for i in 2 * i0 - 2..=2 * i1 + 2 {
-+                    let (x, y) = ((i as f64 * 0.5 + shift) * c, r as f64 * step * c);
-+                    add(x, y, &[[0.0, 0.0], [0.5, 0.0], [0.5, 0.5], [0.0, 0.5]]);
-+                    add(x, y, &[[0.0, 0.5], [0.5, 0.5], [0.25, step]]);
-+                    add(x, y, &[[0.5, 0.5], [0.75, step], [0.25, step]]);
++            for j in j0..=j1 {
++                for i in i0..=i1 {
++                    let (x, y) = (i as f64, j as f64);
++                    add(x, y, 6.0, &[[0.0, -1.0], [2.0, -1.0], [2.0, 1.0], [0.0, 1.0]]);
++                    add(x, y, 6.0, &[[-3.0, 2.0], [-1.0, 2.0], [-1.0, 4.0], [-3.0, 4.0]]);
++                    add(x, y, 6.0, &[[0.0, 0.0], [0.0, 1.0], [-1.0, 2.0], [-3.0, 2.0], [-3.0, 4.0], [-4.0, 5.0], [-5.0, 5.0], [-5.0, 1.0], [-4.0, 1.0], [-4.0, 0.0]]);
++                    add(x, y, 6.0, &[[0.0, 1.0], [1.0, 1.0], [1.0, 5.0], [0.0, 5.0], [0.0, 6.0], [-4.0, 6.0], [-4.0, 5.0], [-3.0, 4.0], [-1.0, 4.0], [-1.0, 2.0]]);
 +                }
 +            }
 +        }
-+        _ => {
-+            let (r0, r1) = rows(h3);
-+            for r in r0..=r1 {
-+                let shift = if r.rem_euclid(2) == 1 { 0.5 } else { 0.0 };
-+                for i in i0 - 1..=i1 + 1 {
-+                    let (x, y) = ((i as f64 + shift) * c, r as f64 * h3 * c);
-+                    add(x, y, &[[0.0, 0.0], [1.0, 0.0], [0.5, h3]]);
-+                    add(x, y, &[[1.0, 0.0], [1.5, h3], [0.5, h3]]);
++        // Stars, and what is between them in triangles.
++        15 => stars([i0, i1, j0, j1], &mut add),
++        // Squares cut in two.
++        16 => {
++            for j in j0..=j1 {
++                for i in i0..=i1 {
++                    add(i as f64, j as f64, 1.0, &[[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]);
++                    add(i as f64, j as f64, 1.0, &[[1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
 +                }
 +            }
++        }
++        // Crescents: a side of theirs, and the same one a cell further.
++        17 => {
++            let step = 10.0 / 3.0;
++            let side = [[0.0, 0.0], [2.0, 1.0], [3.0, 2.0], [4.0, 4.0], [4.0, 6.0], [3.0, 8.0], [2.0, 9.0], [0.0, 10.0]];
++            let (r0, r1) = rows(step);
++            for r in r0..=r1 {
++                for i in i0 - 2..=i1 {
++                    let q: Vec<[f64; 2]> = side.iter().map(|p| [p[0] + 3.0, p[1]]).chain(side.iter().rev().copied()).collect();
++                    add(i as f64, r as f64 * step, 3.0, &q);
++                }
++            }
++        }
++        // Eggs, their thin end up, and the four-cornered bits between them.
++        18 => {
++            let step = 23.0 / 16.0;
++            let (r0, r1) = rows(step);
++            // Half an egg from its thin end down, and from its thick end up.
++            let (thin, thick) = ([[1.0, 0.0], [3.0, 1.0], [5.0, 3.0], [7.0, 7.0], [8.0, 13.0]], [[2.0, 0.0], [5.0, -2.0], [7.0, -5.0], [8.0, -8.0]]);
++            for r in r0..=r1 {
++                for i in i0..=i1 + 1 {
++                    let (x, y) = (i as f64 - 1.0 / 16.0, r as f64 * step);
++                    let half: Vec<[f64; 2]> = thin.iter().copied().chain(thick.iter().rev().map(|p| [p[0], p[1] + 23.0])).collect();
++                    add(x, y, 16.0, &half.iter().copied().chain(half.iter().rev().map(|p| [-p[0], p[1]])).collect::<Vec<_>>());
++                    let q: Vec<[f64; 2]> = (thick.iter().rev().map(|p| [p[0] - 16.0, p[1]]))
++                        .chain(thin.iter().map(|p| [p[0] - 16.0, p[1]]))
++                        .chain(thin.iter().rev().skip(1).map(|p| [-p[0], p[1]]))
++                        .chain(thick.iter().take(3).map(|p| [-p[0], p[1]]))
++                        .collect();
++                    add(x, y, 16.0, &q);
++                }
++            }
++        }
++        // Js: a hook under a bar, and the same one upside down, each in the bend of the other.
++        19 => {
++            let (r0, r1) = rows(1.25);
++            let q = [[-1.0, -2.0], [3.0, -2.0], [3.0, -1.0], [2.0, -1.0], [2.0, 2.0], [-1.0, 2.0], [-1.0, 0.0], [0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, -1.0], [-1.0, -1.0]];
++            let turned = q.map(|p| [-p[0], 1.0 - p[1]]);
++            for r in r0..=r1 {
++                for i in i0 - 1..=i1 + 1 {
++                    add(i as f64, r as f64 * 1.25, 4.0, &q);
++                    add(i as f64, r as f64 * 1.25, 4.0, &turned);
++                }
++            }
++        }
++        // Puzzle: every side has a knob, one way and the other by turns.
++        _ => puzzle([i0, i1, j0, j1], &mut add),
++    }
++}
++
++/// Herringbone 1 and 2 through `add`: bricks three times (twice) as long as they are wide, up one slope and down the
++/// other.
++fn herringbone(kind: u32, [i0, i1, j0, j1]: [i64; 4], add: &mut impl FnMut(f64, f64, f64, &[[f64; 2]])) {
++    let long = if kind == 8 { 3i64 } else { 2 };
++    let u = 1.0 / long as f64;
++    let n = (i1 - i0 + j1 - j0 + 2) * long;
++    for y in -n..=n {
++        for x in -n..=n {
++            let t = (x - y).rem_euclid(2 * long);
++            let size = match t {
++                0 => [1, long],
++                1 => [long, 1],
++                _ => continue,
++            };
++            // (x, y) in steps down to the right and down to the left.
++            let at = |x: i64, y: i64| [(x - y) as f64 * u, (x + y) as f64 * u - if kind == 8 { 2.0 / 3.0 } else { 0.5 }];
++            let q = [at(x, y), at(x + size[0], y), at(x + size[0], y + size[1]), at(x, y + size[1])];
++            let (w, h) = ((i0 as f64 - 1.0, i1 as f64 + 1.0), (j0 as f64 - 1.0, j1 as f64 + 1.0));
++            if q.iter().any(|p| p[0] > w.0 && p[0] < w.1 && p[1] > h.0 && p[1] < h.1) {
++                add(0.0, 0.0, 1.0, &q);
++            }
++        }
++    }
++}
++
++/// Stars & Triangles through `add`: stars, and what is between them in triangles.
++fn stars([i0, i1, j0, j1]: [i64; 4], add: &mut impl FnMut(f64, f64, f64, &[[f64; 2]])) {
++    let step = 13.0 / 18.0;
++    let (r0, r1) = ((j0 as f64 / step).floor() as i64 - 1, (j1 as f64 / step).ceil() as i64 + 1);
++    for r in r0..=r1 {
++        for i in i0..=i1 {
++            let (x, y) = (i as f64, r as f64 * step);
++            let star = [[0.0, 3.0], [5.0, 7.0], [3.0, 13.0], [9.0, 10.0], [15.0, 13.0], [13.0, 7.0], [18.0, 3.0], [12.0, 2.0], [9.0, -3.0], [6.0, 2.0]];
++            add(x, y, 18.0, &star);
++            for m in [-1.0, 1.0] {
++                for t in [
++                    [[0.0, -10.0], [5.0, -6.0], [0.0, -6.0]],
++                    [[0.0, -6.0], [5.0, -6.0], [3.0, 0.0]],
++                    [[0.0, -6.0], [3.0, 0.0], [0.0, 3.0]],
++                    [[3.0, 0.0], [6.0, 2.0], [0.0, 3.0]],
++                    [[9.0, -3.0], [6.0, 2.0], [3.0, 0.0]],
++                ] {
++                    add(x, y, 18.0, &t.map(|p| [p[0] * m, p[1]]));
++                }
++            }
++        }
++    }
++}
++
++/// The Carpenter's Wheel: four large squares, more around them and halves of some in the corners, through `add`
++/// (one in `unit`ths of a cell; what lies further out than After Effects' frames show is ours).
++fn carpenters_wheel([i0, i1, j0, j1]: [i64; 4], add: &mut impl FnMut(f64, f64, f64, &[[f64; 2]])) {
++    const SIDE: f64 = 35.0 / 24.0;
++    let n = ((i1 - i0).max(j1 - j0) as f64 / SIDE / 4.0).ceil() as i64 + 1;
++    for j in -n..=n {
++        for i in -n..=n {
++            for q in 0..16 {
++                let (p, r) = (q % 4 - 2, q / 4 - 2);
++                let (x, y) = ((i * 4 + p) as f64 * SIDE, (j * 4 + r) as f64 * SIDE);
++                let mut square = |pts: &[[f64; 2]]| add(x, y, 1.0 / SIDE, pts);
++                match (p == -2 || p == 1, r == -2 || r == 1) {
++                    (true, true) if (p == -2) == (r == -2) => {
++                        square(&[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]]);
++                        square(&[[0.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
++                    }
++                    (true, true) => {
++                        square(&[[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]);
++                        square(&[[1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
++                    }
++                    _ => square(&[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]),
++                }
++            }
++        }
++    }
++}
++
++/// Puzzle pieces through `add`: every side has a knob, one way and the other by turns.
++fn puzzle([i0, i1, j0, j1]: [i64; 4], add: &mut impl FnMut(f64, f64, f64, &[[f64; 2]])) {
++    const KNOB: [[f64; 2]; 14] = [
++        [0.0, 0.0],
++        [10.0, -1.0],
++        [11.0, 0.0],
++        [11.0, 1.0],
++        [9.0, 6.0],
++        [10.0, 8.0],
++        [13.0, 9.0],
++        [15.0, 9.0],
++        [18.0, 8.0],
++        [19.0, 6.0],
++        [17.0, 1.0],
++        [17.0, 0.0],
++        [18.0, -1.0],
++        [28.0, 0.0],
++    ];
++    // The upper side of the piece in column `i` of row `r`, and its left one.
++    let sign = |i: i64, r: i64| if (i + r).rem_euclid(2) == 0 { 1.0 } else { -1.0 };
++    let top = |i: i64, r: i64| KNOB.map(|p| [(28 * i) as f64 + 1.0 + p[0], (28 * r) as f64 - 9.0 + p[1] * sign(i, r)]);
++    let left = |i: i64, r: i64| KNOB.map(|p| [(28 * i) as f64 + 1.0 - p[1] * sign(i, r), (28 * r) as f64 - 9.0 + p[0]]);
++    for r in j0 - 1..=j1 {
++        for i in i0 - 1..=i1 {
++            let q: Vec<[f64; 2]> = (top(i, r).into_iter().take(13))
++                .chain(left(i + 1, r).into_iter().take(13))
++                .chain(top(i, r + 1).into_iter().rev().take(13))
++                .chain(left(i, r).into_iter().rev().take(13))
++                .collect();
++            add(0.0, 0.0, 28.0, &q);
 +        }
 +    }
 +}
@@ -28681,9 +29009,90 @@ index 63bb04aec..a217bbee4 100644
 +/// around the hit, then rings of shards, straight between the cracks of the shards outside them.
 +fn glass_cells(cell: f64, reach: f64, seed: u32, out: &mut Vec<Vec<[f64; 2]>>) {
 +    use std::f64::consts::TAU;
-+    // Where the rings run (in cells) and how many shards lie outside each; measured on an After
-+    // Effects frame (Repetitions 10).
-+    let mut rings: Vec<(f64, usize)> = vec![(0.0, 11), (0.5, 17), (1.65, 14), (3.35, 17), (4.4, 15), (6.2, 17), (8.2, 21)];
++    // The corners of the splinters around the hit, in 3.8ths of a cell (After Effects 26.0).
++    const FIRST: [[f64; 2]; 15] = [
++        [4.0, 0.0],
++        [4.0, 1.0],
++        [2.0, 2.0],
++        [1.0, 3.0],
++        [-1.0, 4.0],
++        [-2.0, 4.0],
++        [-3.0, 3.0],
++        [-4.0, 1.0],
++        [-3.0, -1.0],
++        [-4.0, -3.0],
++        [-1.0, -3.0],
++        [0.0, -3.0],
++        [2.0, -4.0],
++        [3.0, -3.0],
++        [3.0, -2.0],
++    ];
++    // Where the shards around those end, and the shards: what of them a pane of 6 cells shows is After Effects' own.
++    const LAST: [[f64; 2]; 23] = [
++        [12.0, -2.0],
++        [14.0, 1.0],
++        [13.0, 5.0],
++        [11.0, 8.0],
++        [6.0, 8.0],
++        [3.0, 8.0],
++        [1.0, 8.0],
++        [-1.0, 8.0],
++        [-4.0, 8.0],
++        [-7.0, 9.0],
++        [-10.0, 7.0],
++        [-13.0, 5.0],
++        [-12.0, 2.0],
++        [-14.0, -3.0],
++        [-14.0, -9.0],
++        [-7.0, -8.0],
++        [-4.0, -7.0],
++        [-1.0, -9.0],
++        [1.0, -7.0],
++        [4.0, -7.0],
++        [5.0, -7.0],
++        [11.0, -8.0],
++        [12.0, -5.0],
++    ];
++    const SHARDS: [&[[f64; 2]]; 34] = [
++        &[[4.0, 0.0], [4.0, 1.0], [6.0, 2.0], [7.0, 0.0]],
++        &[[4.0, 1.0], [2.0, 2.0], [3.0, 3.0], [6.0, 2.0]],
++        &[[2.0, 2.0], [1.0, 3.0], [2.0, 5.0], [3.0, 3.0]],
++        &[[1.0, 3.0], [1.0, 6.0], [2.0, 5.0]],
++        &[[1.0, 3.0], [-1.0, 4.0], [-1.0, 8.0], [1.0, 8.0], [1.0, 6.0]],
++        &[[1.0, 6.0], [1.0, 8.0], [3.0, 8.0], [2.0, 5.0]],
++        &[[-1.0, 4.0], [-2.0, 4.0], [-4.0, 8.0], [-1.0, 8.0]],
++        &[[-2.0, 4.0], [-3.0, 3.0], [-7.0, 9.0], [-4.0, 8.0]],
++        &[[-3.0, 3.0], [-7.0, 4.0], [-10.0, 7.0], [-7.0, 9.0]],
++        &[[-3.0, 3.0], [-4.0, 1.0], [-7.0, 1.0], [-7.0, 4.0]],
++        &[[-7.0, 4.0], [-13.0, 5.0], [-10.0, 7.0]],
++        &[[-7.0, 4.0], [-7.0, 1.0], [-12.0, 2.0], [-13.0, 5.0]],
++        &[[-4.0, 1.0], [-3.0, -1.0], [-10.0, -2.0], [-7.0, 1.0]],
++        &[[-7.0, 1.0], [-10.0, -2.0], [-14.0, -3.0], [-12.0, 2.0]],
++        &[[-3.0, -1.0], [-4.0, -3.0], [-9.0, -5.0], [-10.0, -2.0]],
++        &[[-10.0, -2.0], [-9.0, -5.0], [-14.0, -9.0], [-14.0, -3.0]],
++        &[[-4.0, -3.0], [-7.0, -8.0], [-9.0, -5.0]],
++        &[[-9.0, -5.0], [-7.0, -8.0], [-14.0, -9.0]],
++        &[[-4.0, -3.0], [-1.0, -3.0], [-4.0, -7.0], [-7.0, -8.0]],
++        &[[-1.0, -3.0], [0.0, -3.0], [-1.0, -9.0], [-4.0, -7.0]],
++        &[[0.0, -3.0], [1.0, -7.0], [-1.0, -9.0]],
++        &[[0.0, -3.0], [2.0, -4.0], [4.0, -7.0], [1.0, -7.0]],
++        &[[2.0, -4.0], [3.0, -3.0], [5.0, -7.0], [4.0, -7.0]],
++        &[[3.0, -3.0], [3.0, -2.0], [5.0, -3.0], [5.0, -7.0]],
++        &[[5.0, -3.0], [11.0, -8.0], [5.0, -7.0]],
++        &[[5.0, -3.0], [7.0, -2.0], [12.0, -5.0], [11.0, -8.0]],
++        &[[3.0, -2.0], [4.0, 0.0], [7.0, 0.0], [7.0, -2.0], [5.0, -3.0]],
++        &[[7.0, -2.0], [7.0, 0.0], [12.0, -2.0], [12.0, -5.0]],
++        &[[7.0, 0.0], [14.0, 1.0], [12.0, -2.0]],
++        &[[7.0, 0.0], [6.0, 2.0], [13.0, 5.0], [14.0, 1.0]],
++        &[[6.0, 2.0], [3.0, 3.0], [8.0, 5.0], [13.0, 5.0]],
++        &[[8.0, 5.0], [11.0, 8.0], [13.0, 5.0]],
++        &[[3.0, 3.0], [6.0, 8.0], [11.0, 8.0], [8.0, 5.0]],
++        &[[3.0, 3.0], [2.0, 5.0], [3.0, 8.0], [6.0, 8.0]],
++    ];
++    let unit = cell / 3.8;
++    out.extend(SHARDS.iter().map(|s| s.iter().map(|p| p.map(|v| v * unit)).collect()));
++    // Where the rings outside them run (in cells) and how many shards lie outside each: these are ours.
++    let mut rings: Vec<(f64, usize)> = vec![(3.35, LAST.len()), (4.6, 15), (6.2, 17), (8.2, 21)];
 +    while rings.last().is_some_and(|r| r.0 * cell < reach * 1.3) {
 +        let r = rings[rings.len() - 1].0 + 2.7;
 +        rings.push((r, (TAU * r / 2.5) as usize));
@@ -28693,6 +29102,9 @@ index 63bb04aec..a217bbee4 100644
 +        .iter()
 +        .enumerate()
 +        .map(|(k, &(r, n))| {
++            if k == 0 {
++                return LAST.map(|p| (p[1].atan2(p[0]).rem_euclid(TAU), p.map(|v| v * unit))).to_vec();
++            }
 +            let turn = h(k as u32, 7, seed) as f64;
 +            (0..n)
 +                .map(|i| {
@@ -28715,6 +29127,9 @@ index 63bb04aec..a217bbee4 100644
 +        let t = if (d0 - d1).abs() < 1e-9 { 0.0 } else { (d0 / (d0 - d1)).clamp(0.0, 1.0) };
 +        [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]
 +    };
++    for i in 0..FIRST.len() {
++        out.push(vec![[0.0, 0.0], FIRST[i].map(|v| v * unit), FIRST[(i + 1) % FIRST.len()].map(|v| v * unit)]);
++    }
 +    for k in 0..rings.len() - 1 {
 +        let ring = &corners[k];
 +        for i in 0..ring.len() {
@@ -28728,27 +29143,27 @@ index 63bb04aec..a217bbee4 100644
 +            let mut outer = vec![meet(k + 1, a0)];
 +            outer.extend(mids.iter().map(|m| m.1));
 +            outer.push(meet(k + 1, a1));
-+            let inner: Vec<[f64; 2]> = if k == 0 { vec![[0.0, 0.0]] } else { vec![p1, p0] };
++            let inner = [p1, p0];
 +            while outer.len() + inner.len() > 6 {
 +                // Split off a corner of a very wide shard.
 +                let n = outer.len();
-+                push_convex(vec![outer[n - 3], outer[n - 2], outer[n - 1]], out);
++                out.push(vec![outer[n - 3], outer[n - 2], outer[n - 1]]);
 +                outer.remove(n - 2);
 +            }
 +            let mut poly = outer;
 +            poly.extend(inner);
-+            push_convex(poly, out);
++            out.push(poly);
 +        }
 +    }
 +}
  
  /// Pattern cells (polygons in pattern space, before rotation) covering `[x0, x1]×[y0, y1]`.
  fn pattern_cells(kind: u32, cell: f64, x0: f64, y0: f64, x1: f64, y1: f64, seed: u32) -> Vec<Vec<[f64; 2]>> {
-@@ -144,36 +426,23 @@ fn pattern_cells(kind: u32, cell: f64, x0: f64, y0: f64, x1: f64, y1: f64, seed:
+@@ -144,39 +634,26 @@ fn pattern_cells(kind: u32, cell: f64, x0: f64, y0: f64, x1: f64, y1: f64, seed:
      let j0 = (y0 / cell).floor() as i64 - 1;
      let j1 = (y1 / cell).ceil() as i64 + 1;
      match kind {
-+        6.. => more_cells(kind, cell, [i0 - 1, i1 + 1, j0 - 1, j1 + 1], seed, &mut out),
++        k if k > CUSTOM_PATTERN => more_cells(kind, cell, [i0 - 1, i1 + 1, j0 - 1, j1 + 1], seed, &mut out),
          0 => {
 -            let bh = cell * 0.5;
 +            // Three courses to a brick's length, one brick in the middle of the pattern.
@@ -28786,10 +29201,65 @@ index 63bb04aec..a217bbee4 100644
 +            glass_cells(cell, reach, seed, &mut out);
          }
          2 => {
-             let r = cell / 3f64.sqrt();
-@@ -235,20 +504,24 @@ fn drag_factors(k: f64, t: f64) -> (f64, f64) {
+-            let r = cell / 3f64.sqrt();
++            let r = cell / 3.0;
+             let dx = 1.5 * r;
+             let dy = 3f64.sqrt() * r;
+             let c0 = (x0 / dx).floor() as i64 - 1;
+@@ -198,25 +675,26 @@ fn pattern_cells(kind: u32, cell: f64, x0: f64, y0: f64, x1: f64, y1: f64, seed:
+                 }
+             }
+         }
+-        3 => {
+-            for j in j0..=j1 {
+-                for i in i0..=i1 {
+-                    let (x, y) = (i as f64 * cell, j as f64 * cell);
++        // One square in the middle; Custom's fit the layer from the origin.
++        3 | CUSTOM_PATTERN => {
++            let at = if kind == 3 { -0.5 } else { 0.0 };
++            for j in j0..=j1 + 1 {
++                for i in i0..=i1 + 1 {
++                    let (x, y) = ((i as f64 + at) * cell, (j as f64 + at) * cell);
+                     out.push(vec![[x, y], [x + cell, y], [x + cell, y + cell], [x, y + cell]]);
+                 }
+             }
+         }
++        // Even triangles, those of every row the mirror of those above.
+         _ => {
+-            for j in j0..=j1 {
++            let high = cell * 3f64.sqrt() / 2.0;
++            let (r0, r1) = ((y0 / high).floor() as i64 - 1, (y1 / high).ceil() as i64 + 1);
++            for r in r0..=r1 {
++                let odd = r.rem_euclid(2) as f64 * 0.5;
+                 for i in i0..=i1 {
+-                    let (x, y) = (i as f64 * cell, j as f64 * cell);
+-                    if (i + j).rem_euclid(2) == 0 {
+-                        out.push(vec![[x, y], [x + cell, y], [x, y + cell]]);
+-                        out.push(vec![[x + cell, y], [x + cell, y + cell], [x, y + cell]]);
+-                    } else {
+-                        out.push(vec![[x, y], [x + cell, y], [x + cell, y + cell]]);
+-                        out.push(vec![[x, y], [x + cell, y + cell], [x, y + cell]]);
+-                    }
++                    let (x, y) = ((i as f64 + odd) * cell, r as f64 * high);
++                    out.push(vec![[x, y], [x + cell, y], [x + cell * 0.5, y + high]]);
++                    out.push(vec![[x, y], [x + cell * 0.5, y + high], [x - cell * 0.5, y + high]]);
+                 }
+             }
+         }
+@@ -224,31 +702,25 @@ fn pattern_cells(kind: u32, cell: f64, x0: f64, y0: f64, x1: f64, y1: f64, seed:
+     out
  }
  
+-/// `∫0^t e^{-ks} ds` and `∫0^t ∫0^u e^{-ks} ds du` (drag-damped ballistic factors).
+-fn drag_factors(k: f64, t: f64) -> (f64, f64) {
+-    if k < 1e-6 {
+-        (t, 0.5 * t * t)
+-    } else {
+-        let e = (-k * t).exp();
+-        ((1.0 - e) / k, t / k - (1.0 - e) / (k * k))
+-    }
+-}
+-
  /// Shatter's Front / Side / Back Mode options.
 -pub(super) const SHATTER_TEXTURE_MODES: [&str; 3] = ["Color", "Layer", "Tinted Layer"];
 +/// The last three show the pieces at the Textures opacity, the others whole.
@@ -28814,18 +29284,156 @@ index 63bb04aec..a217bbee4 100644
      }
  }
  
-@@ -275,12 +548,21 @@ pub(super) enum ShatterPlan {
+@@ -275,12 +747,159 @@ pub(super) enum ShatterPlan {
      Wire(SpritePlan),
  }
  
-+/// The speed a force of Strength 1 gives Shatter's pieces, in layer widths a second (After Effects 26.0,
-+/// Bricks and Strength 5: every piece the force reaches has gone some 75 of 640 px after 0.3 s, however
-+/// far from it).
-+const FORCE_PUSH: f64 = 0.084;
++/// Shatter's numbers, all of a force of Strength 1 and a control at 1, read off After Effects 26.0 frames of
++/// Squares at half a second: how fast the pieces go and what they fall by, in layer widths a second (and
++/// again a second), and how fast they turn, in radians a second.
++const FORCE_PUSH: f64 = 0.1;
++const FALL: f64 = 0.25;
++const TURN: f64 = 5.0;
 +
-+/// How fast a push turns a piece over at Rotation Speed 1, in radians a second for a piece about as
-+/// large as a brick.
-+const FORCE_TURN: f64 = 35.0;
++/// How far a piece goes in `t` seconds at a speed of 1, and how far it falls. After Effects moves them a
++/// thirtieth of a second at a time: Viscosity `v` takes v²/2 of their speed each time.
++fn drag_factors(v: f64, t: f64) -> (f64, f64) {
++    let (n, lost) = (t * 30.0, (v * v * 0.5).clamp(0.0, 1.0));
++    if lost < 1e-6 {
++        return (t, (t * (t - 1.0 / 30.0) * 0.5).max(0.0));
++    }
++    let gone = (1.0 - (1.0 - lost).powf(n)) / lost / 30.0;
++    (gone, ((t - gone) / lost / 30.0).max(0.0) * (1.0 - lost))
++}
++
++/// A number of a piece's own, as often either side of 0 and seldom past 2 or 3 (a normal deviate): the speeds
++/// Randomness adds in After Effects spread like that.
++fn chance(i: u32, k: u32, seed: u32) -> f64 {
++    let [a, b] = [k, k + 1].map(|k| (hs(i, k, seed) as f64 * 0.5 + 0.5).clamp(1e-6, 1.0));
++    (-2.0 * a.ln()).sqrt() * (std::f64::consts::TAU * b).cos()
++}
++
++/// What sets the pieces off: the two forces (where, how far behind the layer, Radius, Strength) and Shatter Threshold.
++struct Blow {
++    forces: [([f64; 2], f64, f64, f64); 2],
++    threshold: f64,
++}
++
++/// The blows at each thirtieth of a second up to `now`, the first at the layer's start; one for good where nothing of
++/// them is animated. A piece goes when a Radius that grows (a force that travels, a Threshold that rises) gets to it.
++fn blows(ctx: &EffectCtx, now: f64) -> Vec<Blow> {
++    const FORCES: [[&str; 4]; 2] = [
++        ["force1/force1Position", "force1/force1Depth", "force1/force1Radius", "force1/force1Strength"],
++        ["force2/force2Position", "force2/force2Depth", "force2/force2Radius", "force2/force2Strength"],
++    ];
++    const THRESHOLD: &str = "gradient/shatterThreshold";
++    let index = ctx.env.effect_index;
++    let host = |id: &str| ctx.env.host.filter(|h| !h.param_is_static(index, id));
++    let value = |id: &str, time: f64| host(id).and_then(|h| h.param_at(index, id, time)).or_else(|| ctx.params.get(id).cloned());
++    let number = |id: &str, time: f64| value(id, time).map_or(0.0, |v| v.as_f64());
++    let blow = |time: f64| Blow {
++        forces: FORCES.map(|[at, depth, radius, strength]| {
++            (value(at, time).map_or([0.0; 2], |v| v.as_vec2()), number(depth, time), number(radius, time), number(strength, time))
++        }),
++        threshold: number(THRESHOLD, time) / 100.0,
++    };
++    let still = FORCES.iter().flatten().chain([&THRESHOLD]).all(|id| host(id).is_none());
++    let last = if still { 0 } else { (now * 30.0 + 1e-6).floor().clamp(0.0, 54_000.0) as usize };
++    (0..=last).map(|k| blow(k as f64 / 30.0)).collect()
++}
++
++/// A piece as the mover sees it: what of it lies in the layer.
++#[derive(Clone, Copy, Default)]
++struct Body {
++    area: f64,
++    /// Its moments: ∫x, ∫y, ∫x², ∫y², ∫xy.
++    m: [f64; 5],
++}
++
++impl Body {
++    fn add(&mut self, poly: &[[f64; 2]]) {
++        for i in 0..poly.len() {
++            let ([x0, y0], [x1, y1]) = (poly[i], poly[(i + 1) % poly.len()]);
++            let c = (x0 * y1 - x1 * y0) * 0.5;
++            self.area += c;
++            let six = [x0 + x1, y0 + y1].map(|v| v * c / 3.0);
++            let square = |a: f64, b: f64| (a * a + a * b + b * b) * c / 6.0;
++            let both = (x0 * y1 + x1 * y0 + 2.0 * (x0 * y0 + x1 * y1)) * c / 12.0;
++            for (m, v) in self.m.iter_mut().zip([six[0], six[1], square(x0, x1), square(y0, y1), both]) {
++                *m += v;
++            }
++        }
++    }
++
++    fn centre(&self) -> [f64; 2] {
++        [self.m[0] / self.area, self.m[1] / self.area]
++    }
++
++    /// How it has turned after spinning at `w` (radians a second about x, y and the axis into the layer) for `t`
++    /// seconds, losing `lost` of it each thirtieth of a second: a plate that is not turning about an
++    /// axis of its own wobbles. It is After Effects' own reckoning, a thirtieth at a time, so a fast piece lags.
++    fn spun(&self, w: [f64; 3], t: f64, lost: f64) -> M3 {
++        let [cx, cy] = self.centre();
++        let (xx, yy, xy) = (self.m[2] / self.area - cx * cx, self.m[3] / self.area - cy * cy, self.m[4] / self.area - cx * cy);
++        let zz = (xx + yy).max(1e-9);
++        // What it keeps is its angular momentum. (Along x it is ∫y² that slows it.)
++        let mut l = [yy * w[0] - xy * w[1], xx * w[1] - xy * w[0], zz * w[2]];
++        let det = (xx * yy - xy * xy).max(1e-9);
++        let mut q = [0.0, 0.0, 0.0, 1.0];
++        let mut left = t.min(60.0) - 1.0 / 30.0;
++        while left > 1e-9 {
++            let step = left.min(1.0 / 30.0);
++            l = l.map(|v| v * (1.0 - lost));
++            let r = turned_by(q);
++            let k: [f64; 3] = std::array::from_fn(|c| (0..3).map(|p| r[p][c] * l[p]).sum());
++            let own = [(xx * k[0] + xy * k[1]) / det, (yy * k[1] + xy * k[0]) / det, k[2] / zz];
++            let w: [f64; 3] = std::array::from_fn(|p| (0..3).map(|c| r[p][c] * own[c]).sum::<f64>() * step * 0.5);
++            let [x, y, z, s] = q;
++            q = [x + s * w[0] + w[1] * z - w[2] * y, y + s * w[1] + w[2] * x - w[0] * z, z + s * w[2] + w[0] * y - w[1] * x, s - w[0] * x - w[1] * y - w[2] * z];
++            let n = q.iter().map(|v| v * v).sum::<f64>().sqrt();
++            q = q.map(|v| v / n);
++            left -= step;
++        }
++        turned_by(q)
++    }
++}
++
++/// The turn a unit quaternion stands for.
++fn turned_by([x, y, z, w]: [f64; 4]) -> M3 {
++    [
++        [1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - z * w), 2.0 * (x * z + y * w)],
++        [2.0 * (x * y + z * w), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - x * w)],
++        [2.0 * (x * z - y * w), 2.0 * (y * z + x * w), 1.0 - 2.0 * (x * x + y * y)],
++    ]
++}
++
++/// What of a polygon lies in the rectangle from (0, 0) to `size`.
++fn clipped(poly: &[[f64; 2]], size: [f64; 2]) -> Vec<[f64; 2]> {
++    let mut p = poly.to_vec();
++    for (axis, edge, keep) in [(0, 0.0, 1.0), (0, size[0], -1.0), (1, 0.0, 1.0), (1, size[1], -1.0)] {
++        let inside = |q: &[f64; 2]| (q[axis] - edge) * keep >= 0.0;
++        let mut out = Vec::with_capacity(p.len() + 2);
++        for i in 0..p.len() {
++            let (a, b) = (p[i], p[(i + 1) % p.len()]);
++            if inside(&a) {
++                out.push(a);
++            }
++            if inside(&a) != inside(&b) {
++                let t = (edge - a[axis]) / (b[axis] - a[axis]);
++                let mut q = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
++                q[axis] = edge;
++                out.push(q);
++            }
++        }
++        p = out;
++    }
++    // (A corner on an edge of the layer comes twice.)
++    p.dedup_by(|a, b| (a[0] - b[0]).abs() + (a[1] - b[1]).abs() < 1e-7);
++    while p.len() > 1 && (p[0][0] - p[p.len() - 1][0]).abs() + (p[0][1] - p[p.len() - 1][1]).abs() < 1e-7 {
++        p.pop();
++    }
++    p
++}
 +
  pub(super) fn shatter_impl(ctx: &EffectCtx, b: &Buf) -> ShatterPlan {
      let pr = ctx.params;
@@ -28837,15 +29445,66 @@ index 63bb04aec..a217bbee4 100644
      let reps = pr.f("shape/repetitions").clamp(1.0, 500.0);
      let dir = pr.f("shape/direction").to_radians();
      let origin = pr.v2("shape/origin");
-@@ -312,7 +594,6 @@ pub(super) fn shatter_impl(ctx: &EffectCtx, b: &Buf) -> ShatterPlan {
-     let threshold = pr.get("gradient/shatterThreshold").map(Value::as_f64).unwrap_or(0.0) / 100.0;
+@@ -291,7 +910,7 @@ pub(super) fn shatter_impl(ctx: &EffectCtx, b: &Buf) -> ShatterPlan {
+     let rot_speed = pr.f("physics/rotationSpeed");
+     let tumble = pr.e("physics/tumbleAxis");
+     let randomness = pr.f("physics/randomness");
+-    let k = pr.f("physics/viscosity").max(0.0) * 5.0;
++    let viscosity = pr.f("physics/viscosity").max(0.0);
+     let mass_var = pr.f("physics/massVariance") / 100.0;
+     let gravity = pr.f("physics/gravity");
+     let gdir = pr.f("physics/gravityDirection").to_radians();
+@@ -299,23 +918,33 @@ pub(super) fn shatter_impl(ctx: &EffectCtx, b: &Buf) -> ShatterPlan {
+     let seed = (pr.f("randomSeed") as u32).wrapping_mul(0x9e3779b1) ^ ctx.seed;
+     let [lw, lh] = ctx.layer_size;
+     let s = b.scale;
+-    let t = ctx.time.max(0.0);
+-    let unit = lw * 0.1;
++    let now = ctx.time.max(0.0);
++    let blows = blows(ctx, now);
+     let cell = lw / reps;
+-    let extrude = pr.f("shape/extrusionDepth").max(0.0) * cell * s;
++    // (Extrusion Depth 1 is a twentieth of the layer's width.)
++    let thick = pr.f("shape/extrusionDepth").max(0.0) * lw / 20.0;
+     let cam = crate::card3d::projection(ctx, b);
+     let eye = cam.eye();
+     let light = Lighting::from(ctx, b);
+     // Gradient: with a gradient layer only pieces at least as bright as 1 − Shatter Threshold
+     // (Invert Gradient: as dark) break.
+     let gradient = ctx.layer_param("gradient/gradientLayer", true).map(|o| crate::util::fit_layer(ctx, b, &o, true));
+-    let threshold = pr.get("gradient/shatterThreshold").map(Value::as_f64).unwrap_or(0.0) / 100.0;
      let invert_gradient = pr.b("gradient/invertGradient");
      let tex_color = pr.get("textures/color").map(|v| v.as_color()).unwrap_or([1.0; 4]);
 -    let tex_opacity = pr.get("textures/opacity").map(Value::as_f64).unwrap_or(1.0).clamp(0.0, 1.0) as f32;
      let front = Face::from(ctx, b, "textures/frontMode", "textures/frontLayer", 1);
      let side = Face::from(ctx, b, "textures/sideMode", "textures/sideLayer", 0);
      let backf = Face::from(ctx, b, "textures/backMode", "textures/backLayer", 1);
-@@ -336,6 +617,8 @@ pub(super) fn shatter_impl(ctx: &EffectCtx, b: &Buf) -> ShatterPlan {
++    // A side in the Layer mode shows the picture along its edge; it is one of the two the pieces have.
++    let layer = |mode: u32, id: &str| match pr.get(id) {
++        Some(Value::Layer(l)) if mode != 0 => *l,
++        _ => None,
++    };
++    let from = layer(side.mode, "textures/sideLayer");
++    let side_back = if from == layer(front.mode, "textures/frontLayer") {
++        Some(false)
++    } else {
++        (backf.mode != 0 && from == layer(1, "textures/backLayer")).then_some(true)
++    };
+     let custom_map = custom.then(|| layer_or_self(ctx, b, "shape/customShatterMap", true, true));
+     let white_fixed = pr.b("shape/whiteTilesFixed");
+     let (sd, cd) = dir.sin_cos();
+@@ -328,119 +957,180 @@ pub(super) fn shatter_impl(ctx: &EffectCtx, b: &Buf) -> ShatterPlan {
+     let (px0, px1) = (corners.iter().map(|c| c[0]).fold(f64::INFINITY, f64::min), corners.iter().map(|c| c[0]).fold(f64::NEG_INFINITY, f64::max));
+     let (py0, py1) = (corners.iter().map(|c| c[1]).fold(f64::INFINITY, f64::min), corners.iter().map(|c| c[1]).fold(f64::NEG_INFINITY, f64::max));
+     // Custom Shatter Map: square cells grouped by the map's colour.
+-    let cells = pattern_cells(if custom { 3 } else { kind }, cell, px0, py0, px1, py1, seed);
++    let cells = pattern_cells(kind, cell, px0, py0, px1, py1, seed);
+     let polys: Vec<Vec<[f64; 2]>> = cells.iter().map(|poly| poly.iter().map(|&q| to_layer(q)).collect()).collect();
+     let centre = |lp: &[[f64; 2]]| [lp.iter().map(|v| v[0]).sum::<f64>() / lp.len() as f64, lp.iter().map(|v| v[1]).sum::<f64>() / lp.len() as f64];
++    // The layer cuts the pieces at its edges.
++    let cut: Vec<Vec<[f64; 2]>> = polys.iter().map(|lp| clipped(lp, [lw, lh])).collect();
+     let keys: Vec<u32> = match &custom_map {
+         Some(m) => polys
              .iter()
              .map(|lp| {
                  let c = centre(lp);
@@ -28854,107 +29513,287 @@ index 63bb04aec..a217bbee4 100644
                  map_key(m.sample_bilinear(c[0] * s + b.offset[0], c[1] * s + b.offset[1]))
              })
              .collect(),
-@@ -365,7 +648,7 @@ pub(super) fn shatter_impl(ctx: &EffectCtx, b: &Buf) -> ShatterPlan {
-             let (gsum, gn) = groups[&key];
-             let gc = [gsum[0] / gn, gsum[1] / gn];
+         None => (0..polys.len() as u32).collect(),
+     };
+-    // Group centres (custom map) — each group moves as one rigid piece.
+-    let mut groups: std::collections::HashMap<u32, ([f64; 2], f64)> = std::collections::HashMap::new();
+-    for (lp, &key) in polys.iter().zip(&keys) {
+-        let c = centre(lp);
+-        let e = groups.entry(key).or_insert(([0.0; 2], 0.0));
+-        e.0[0] += c[0];
+-        e.0[1] += c[1];
+-        e.1 += 1.0;
++    // The pieces by their key: those of a Custom map's colour move as one.
++    let mut bodies: std::collections::HashMap<u32, Body> = std::collections::HashMap::new();
++    for (lp, &key) in cut.iter().zip(&keys) {
++        bodies.entry(key).or_default().add(lp);
++    }
++    bodies.retain(|_, b| b.area.abs() > 1e-6);
++    let mut reach: std::collections::HashMap<u32, Vec<[f64; 2]>> = std::collections::HashMap::new();
++    for (lp, &key) in cut.iter().zip(&keys) {
++        reach.entry(key).or_default().extend(lp);
+     }
+-    let g3 = [gdir.sin() * ginc.cos() * gravity * unit, -gdir.cos() * ginc.cos() * gravity * unit, ginc.sin() * gravity * unit];
++    let mean = bodies.values().map(|b| b.area.abs()).sum::<f64>() / bodies.len().max(1) as f64;
++    // Gravity's way; an Inclination tips it towards the camera.
++    let g3 = [gdir.sin() * ginc.cos(), -gdir.cos() * ginc.cos(), -ginc.sin()].map(|v| v * gravity * FALL * lw);
+     let mut pieces: Vec<Piece> = polys
+         .par_iter()
++        .zip(cut.par_iter())
+         .zip(keys.par_iter())
+-        .flat_map_iter(|(lp, &key)| {
++        .flat_map_iter(|((lp, outline), &key)| {
+             let mut out: Vec<Piece> = vec![];
+-            let (mnx, mxx) = (lp.iter().map(|v| v[0]).fold(f64::INFINITY, f64::min), lp.iter().map(|v| v[0]).fold(f64::NEG_INFINITY, f64::max));
+-            let (mny, mxy) = (lp.iter().map(|v| v[1]).fold(f64::INFINITY, f64::min), lp.iter().map(|v| v[1]).fold(f64::NEG_INFINITY, f64::max));
+-            if mxx < 0.0 || mxy < 0.0 || mnx > lw || mny > lh || key == u32::MAX {
+-                return out.into_iter();
+-            }
+-            let pc_c = centre(lp);
+-            let (gsum, gn) = groups[&key];
+-            let gc = [gsum[0] / gn, gsum[1] / gn];
++            let Some(body) = bodies.get(&key).filter(|_| outline.len() > 2 && key != u32::MAX) else { return out.into_iter() };
++            let gc = body.centre();
              let i = key;
 -            // Broken when inside a force sphere (centred `depth` in front of the layer).
-+            // Broken when inside a force sphere.
-             let mut v = [0.0f64; 3];
-             let mut broken = false;
-             for (fp, fd, fr, fs) in forces {
-@@ -373,11 +656,12 @@ pub(super) fn shatter_impl(ctx: &EffectCtx, b: &Buf) -> ShatterPlan {
-                 if rad <= 0.0 {
-                     continue;
-                 }
+-            let mut v = [0.0f64; 3];
+-            let mut broken = false;
+-            for (fp, fd, fr, fs) in forces {
+-                let rad = fr * lw;
+-                if rad <= 0.0 {
+-                    continue;
+-                }
 -                let dv = [gc[0] - fp[0], gc[1] - fp[1], fd * lw];
-+                // The force lies Depth behind the layer: it pushes the pieces towards the camera.
-+                let dv = [gc[0] - fp[0], gc[1] - fp[1], -fd * lw];
-                 let dist = (dv[0] * dv[0] + dv[1] * dv[1] + dv[2] * dv[2]).sqrt();
-                 if dist < rad {
-                     broken = true;
+-                let dist = (dv[0] * dv[0] + dv[1] * dv[1] + dv[2] * dv[2]).sqrt();
+-                if dist < rad {
+-                    broken = true;
 -                    let f = fs * (1.0 - dist / rad) * unit / dist.max(1e-6);
-+                    let f = fs * FORCE_PUSH * lw / dist.max(lw * 0.01);
++            // How bright the gradient is there: from 1 less it on, Shatter Threshold lets the piece go.
++            let needs = gradient.as_ref().map(|g| {
++                let (c, _) = unpremul(g.sample_bilinear(gc[0] * s + b.offset[0], gc[1] * s + b.offset[1]));
++                let l = crate::util::luminance(c[0], c[1], c[2]).clamp(0.0, 1.0) as f64;
++                if invert_gradient { l } else { 1.0 - l }
++            });
++            // Its speed, what it is behind for having gone late, and since when (a thirtieth of a second, and how
++            // much of that it waited).
++            let (mut v, mut moved, mut push) = ([0.0f64; 3], [0.0f64; 3], 0.0);
++            let mut since: Option<(usize, f64)> = None;
++            let lost = (0.5 * viscosity * viscosity).min(1.0);
++            for f in 0..2 {
++                // By how much the force reached the piece and the Threshold let it go, a thirtieth of a second ago.
++                let mut before: Option<(f64, f64)> = None;
++                for (k, blow) in blows.iter().enumerate() {
++                    let (fp, fd, fr, fs) = blow.forces[f];
++                    let rad = (fr * lw).max(0.0);
++                    // The force lies Depth behind the layer: it pushes the pieces towards the camera, by their middle.
++                    let dv = [gc[0] - fp[0], gc[1] - fp[1], thick * 0.5 - fd * lw];
++                    let dist = (dv[0] * dv[0] + dv[1] * dv[1] + dv[2] * dv[2]).sqrt();
++                    // It breaks what it reaches a corner of.
++                    let near = reach.get(&key).map_or(dist, |c| c.iter().map(|c| (c[0] - fp[0]).hypot(c[1] - fp[1]).hypot(dv[2])).fold(dist, f64::min));
++                    let (inside, free) = (rad - near, needs.map_or(1.0, |n| blow.threshold - n));
++                    if inside <= 0.0 || free < 0.0 || needs.is_some() && blow.threshold <= 0.0 {
++                        before = Some((inside, free));
++                        continue;
++                    }
++                    // The blow takes the thirtieth of a second to run out to where it reaches.
++                    let part = |was: f64, is: f64| if was < 0.0 { was / (was - is) } else { 0.0 };
++                    let (was, had) = before.unwrap_or((-near, 0.0));
++                    let wait = part(was, inside).max(part(had, free)).min(1.0);
++                    let for_ = now - k as f64 / 30.0;
++                    let gone = drag_factors(viscosity, for_).0 - (wait / 30.0).min(for_);
++                    push += fs.abs() * FORCE_PUSH * lw;
++                    let speed = fs * FORCE_PUSH * lw / dist.max(1e-6);
                      for q in 0..3 {
-                         v[q] += dv[q] * f;
+-                        v[q] += dv[q] * f;
++                        v[q] += dv[q] * speed;
++                        moved[q] += dv[q] * speed * gone;
                      }
-@@ -385,7 +669,7 @@ pub(super) fn shatter_impl(ctx: &EffectCtx, b: &Buf) -> ShatterPlan {
-             }
-             if broken && let Some(g) = &gradient {
-                 let (c, _) = unpremul(g.sample_bilinear(gc[0] * s + b.offset[0], gc[1] * s + b.offset[1]));
--                let mut l = effectcraft_color::luminance(c[0], c[1], c[2]).clamp(0.0, 1.0) as f64;
-+                let mut l = crate::util::luminance(c[0], c[1], c[2]).clamp(0.0, 1.0) as f64;
-                 if invert_gradient {
-                     l = 1.0 - l;
++                    if since.is_none_or(|(k0, w0)| k as f64 + wait < k0 as f64 + w0) {
++                        since = Some((k, wait));
++                    }
++                    break;
                  }
-@@ -401,7 +685,7 @@ pub(super) fn shatter_impl(ctx: &EffectCtx, b: &Buf) -> ShatterPlan {
+             }
+-            if broken && let Some(g) = &gradient {
+-                let (c, _) = unpremul(g.sample_bilinear(gc[0] * s + b.offset[0], gc[1] * s + b.offset[1]));
+-                let mut l = effectcraft_color::luminance(c[0], c[1], c[2]).clamp(0.0, 1.0) as f64;
+-                if invert_gradient {
+-                    l = 1.0 - l;
+-                }
+-                broken = threshold > 0.0 && l >= 1.0 - threshold;
+-            }
++            let mut broken = since.is_some();
+             if broken && custom && white_fixed && key == 0xfff {
+                 broken = false;
+             }
+             if (broken && render == 1) || (!broken && render == 2) {
+                 return out.into_iter();
+             }
+-            let mut gpos = [gc[0], gc[1], 0.0];
++            let mut gpos = [gc[0], gc[1], thick * 0.5];
              let mut r = rot_axis([1.0, 0.0, 0.0], 0.0);
-             let moving = broken && t > 0.0;
+-            let moving = broken && t > 0.0;
++            // (The Wireframe Front View shows the pieces where they lie in the layer.)
++            let (k, wait) = since.unwrap_or_default();
++            let t = now - k as f64 / 30.0;
++            let moving = broken && t > 0.0 && view != 1;
              if moving {
 -                let mass = 1.0 + mass_var * hs(i, 1, seed) as f64;
-+                let mass = 1.0 + 0.15 * mass_var * hs(i, 1, seed) as f64;
+-                for q in 0..3 {
+-                    v[q] = v[q] / mass + randomness * unit * hs(i, 2 + q as u32, seed) as f64 * 2.0;
+-                }
+-                let (f1, f2) = drag_factors(k, t);
++                // Mass Variance makes the pieces larger than most slower and the others faster (it is their area, not chance).
++                let m = mass_var.max(0.0);
++                let light = (body.area.abs() / mean).powf(-5.0 * m * m).min(1e4);
++                let (f1, fall) = drag_factors(viscosity, t);
++                let fall = (fall - wait / 30.0 * (1.0 - lost) * drag_factors(viscosity, (t - 1.0 / 30.0).max(0.0)).0).max(0.0);
                  for q in 0..3 {
-                     v[q] = v[q] / mass + randomness * unit * hs(i, 2 + q as u32, seed) as f64 * 2.0;
+-                    gpos[q] += v[q] * f1 + g3[q] * f2;
++                    let chance = randomness * push * 0.9 * chance(i, 2 + 2 * q as u32, seed);
++                    v[q] = v[q] * light + chance;
++                    gpos[q] += moved[q] * light + chance * f1 + g3[q] * fall;
                  }
-@@ -409,19 +693,26 @@ pub(super) fn shatter_impl(ctx: &EffectCtx, b: &Buf) -> ShatterPlan {
-                 for q in 0..3 {
-                     gpos[q] += v[q] * f1 + g3[q] * f2;
-                 }
-+                // The push tips a piece over away from the force: about the axis across its way, the
-+                // more it goes along the layer, and the smaller pieces faster. Randomness and the
-+                // Tumble Axis turn that axis.
-+                let speed = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-9);
++                // It turns about the axis across its way along the layer, as fast whichever way it goes. Randomness
++                // and the Tumble Axis turn that axis.
++                let along = v[0].hypot(v[1]);
 +                let stray = |n: u32| hs(i, n, seed) as f64 * randomness;
-+                let free = [-v[1] / speed + stray(6), v[0] / speed + stray(7), stray(8)];
++                let free = if along > 1e-6 { [-v[1] / along + stray(8), v[0] / along + stray(9), stray(10)] } else { [stray(8), stray(9), stray(10)] };
                  let axis = match tumble {
 -                    1 => [0.0, 0.0, 0.0],
-+                    1 => [0.0; 3],
-                     2 => [1.0, 0.0, 0.0],
-                     3 => [0.0, 1.0, 0.0],
-                     4 => [0.0, 0.0, 1.0],
+-                    2 => [1.0, 0.0, 0.0],
+-                    3 => [0.0, 1.0, 0.0],
+-                    4 => [0.0, 0.0, 1.0],
 -                    5 => [hs(i, 6, seed) as f64, hs(i, 7, seed) as f64, 0.0],
 -                    6 => [hs(i, 6, seed) as f64, 0.0, hs(i, 8, seed) as f64],
 -                    7 => [0.0, hs(i, 7, seed) as f64, hs(i, 8, seed) as f64],
 -                    _ => [hs(i, 6, seed) as f64, hs(i, 7, seed) as f64, hs(i, 8, seed) as f64],
++                    1 => [0.0; 3],
++                    2 => [free[0], 0.0, 0.0],
++                    3 => [0.0, free[1], 0.0],
++                    4 => [0.0, 0.0, free[2]],
 +                    5 => [free[0], free[1], 0.0],
-+                    6 => [free[0], 0.0, hs(i, 8, seed) as f64],
-+                    7 => [0.0, free[1], hs(i, 8, seed) as f64],
++                    6 => [free[0], 0.0, free[2]],
++                    7 => [0.0, free[1], free[2]],
 +                    _ => free,
                  };
 -                let speed = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt() / unit;
 -                let omega = rot_speed * std::f64::consts::TAU * (0.5 + h(i, 9, seed) as f64) * speed.min(10.0);
 -                r = rot_axis(axis, omega * f1);
-+                let turn = if tumble == 1 { 0.0 } else { (free[0] * free[0] + free[1] * free[1] + free[2] * free[2]).sqrt() };
-+                let area = 0.5 * (0..lp.len()).map(|e| (lp[e], lp[(e + 1) % lp.len()])).map(|(p, q)| p[0] * q[1] - q[0] * p[1]).sum::<f64>().abs();
-+                let small = (0.58 * cell / area.sqrt().max(1e-6)).min(1.6);
-+                r = rot_axis(axis, rot_speed * FORCE_TURN * turn * small * f1);
++                let spin = rot_speed * TURN * push / (FORCE_PUSH * lw);
++                let turned = body.spun(axis.map(|a| a * spin), t, lost);
++                // (The axis into the layer points away from the camera here.)
++                r = std::array::from_fn(|p| std::array::from_fn(|q| if (p == 2) != (q == 2) { -turned[p][q] } else { turned[p][q] }));
              }
-             // The piece's centre: its offset from the group centre, rotated with the group.
-             let off = [pc_c[0] - gc[0], pc_c[1] - gc[1], 0.0];
-@@ -431,8 +722,12 @@ pub(super) fn shatter_impl(ctx: &EffectCtx, b: &Buf) -> ShatterPlan {
-             let posb = [pos[0] * s + b.offset[0], pos[1] * s + b.offset[1], pos[2] * s];
-             let Some(mut pc) = Piece::new(&tex, c0, &r, posb, cam) else { return out.into_iter() };
-             pc.light(&light, &r, posb, eye);
+-            // The piece's centre: its offset from the group centre, rotated with the group.
+-            let off = [pc_c[0] - gc[0], pc_c[1] - gc[1], 0.0];
+-            let pos: [f64; 3] = std::array::from_fn(|q| gpos[q] + (0..3).map(|k| r[q][k] * off[k]).sum::<f64>());
+-            let tex: Vec<[f32; 2]> = lp.iter().map(|v| [(v[0] * s + b.offset[0]) as f32, (v[1] * s + b.offset[1]) as f32]).collect();
+-            let c0 = [(pc_c[0] * s + b.offset[0]) as f32, (pc_c[1] * s + b.offset[1]) as f32];
+-            let posb = [pos[0] * s + b.offset[0], pos[1] * s + b.offset[1], pos[2] * s];
+-            let Some(mut pc) = Piece::new(&tex, c0, &r, posb, cam) else { return out.into_iter() };
+-            pc.light(&light, &r, posb, eye);
 -            pc.alpha = tex_opacity;
-+            if !moving {
-+                // A brick meets two others along one edge.
-+                pc.seams = u8::MAX;
-+            }
-             let face = if pc.back { &backf } else { &front };
-+            pc.alpha = face.alpha;
-             if face.mode == 0 {
-                 pc.flat = Some([tex_color[0], tex_color[1], tex_color[2]]);
-             } else if face.mode == 2 {
-@@ -460,7 +755,7 @@ pub(super) fn shatter_impl(ctx: &EffectCtx, b: &Buf) -> ShatterPlan {
+-            let face = if pc.back { &backf } else { &front };
+-            if face.mode == 0 {
+-                pc.flat = Some([tex_color[0], tex_color[1], tex_color[2]]);
+-            } else if face.mode == 2 {
+-                pc.tint = std::array::from_fn(|q| pc.tint[q] * tex_color[q]);
++            // It is drawn in convex bits, none outside the layer.
++            let mut bits = Vec::new();
++            push_convex(lp.clone(), &mut bits);
++            // (Its front lies half its depth before its middle, its back as far behind.)
++            let place = |c: [f64; 2], z: f64| -> [f64; 3] {
++                let off = [c[0] - gc[0], c[1] - gc[1], z * thick];
++                let pos: [f64; 3] = std::array::from_fn(|q| gpos[q] + (0..3).map(|k| r[q][k] * off[k]).sum::<f64>());
++                [pos[0] * s + b.offset[0], pos[1] * s + b.offset[1], pos[2] * s]
++            };
++            let texel = |v: &[f64; 2]| [(v[0] * s + b.offset[0]) as f32, (v[1] * s + b.offset[1]) as f32];
++            for bit in bits.iter().map(|bit| clipped(bit, [lw, lh])) {
++                // (A piece has eight corners at most.)
++                for from in (1..bit.len().saturating_sub(1)).step_by(6) {
++                    let fan: Vec<[f64; 2]> = std::iter::once(bit[0]).chain(bit[from..bit.len().min(from + 7)].iter().copied()).collect();
++                    let mid = centre(&fan);
++                    let tex: Vec<[f32; 2]> = fan.iter().map(texel).collect();
++                    let posb = place(mid, -0.5);
++                    let Some(mut pc) = Piece::new(&tex, texel(&mid), &r, posb, cam) else { continue };
++                    if pc.back && thick > 0.0 {
++                        match Piece::new(&tex, texel(&mid), &r, place(mid, 0.5), cam) {
++                            Some(back) => pc = back,
++                            None => continue,
++                        }
++                    }
++                    pc.light(&light, &r, posb, eye);
++                    if !moving {
++                        // A brick meets two others along one edge.
++                        pc.seams = u8::MAX;
++                    }
++                    let face = if pc.back { &backf } else { &front };
++                    pc.alpha = face.alpha;
++                    if face.mode == 0 {
++                        pc.flat = Some([tex_color[0], tex_color[1], tex_color[2]]);
++                    } else if face.mode == 2 {
++                        pc.tint = std::array::from_fn(|q| pc.tint[q] * tex_color[q]);
++                    }
++                    out.push(pc);
++                }
+             }
+             // Extrusion: the sides of a moving piece, from its front outline back by the depth.
+-            if moving && extrude > 0.0 {
++            if moving && thick > 0.0 {
++                let extrude = thick * s;
++                let face = out.iter().map(Piece::depth).fold(f64::MIN, f64::max);
+                 let nb = [r[0][2], r[1][2], r[2][2]];
++                let (tex, c0) = (outline.iter().map(texel).collect::<Vec<_>>(), texel(&gc));
++                let posb = place(gc, -0.5);
+                 let n = tex.len();
+                 for e in 0..n {
+                     let (a, bv) = (tex[e], tex[(e + 1) % n]);
+@@ -458,27 +1148,43 @@ pub(super) fn shatter_impl(ctx: &EffectCtx, b: &Buf) -> ShatterPlan {
+                     let (hl, hd) = ((len * 0.5) as f32, (extrude * 0.5) as f32);
+                     let cs = [(a[0] + bv[0]) * 0.5, (a[1] + bv[1]) * 0.5];
                      let quad = [[cs[0] - hl, cs[1] - hd], [cs[0] + hl, cs[1] - hd], [cs[0] + hl, cs[1] + hd], [cs[0] - hl, cs[1] + hd]];
++                    // Only those that face the camera: a front reaches over to the side next to it.
++                    let (body_at, look) = (place(gc, 0.0), [eye[0] - mw[0], eye[1] - mw[1], eye[2] - mw[2]]);
++                    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
++                    let mut out_of = cross(ew, nb);
++                    if dot(out_of, [mw[0] - body_at[0], mw[1] - body_at[1], mw[2] - body_at[2]]) < 0.0 {
++                        out_of = out_of.map(|v| -v);
++                    }
++                    if dot(out_of, look) <= 0.0 {
++                        continue;
++                    }
                      if let Some(mut sp) = Piece::new(&quad, cs, &rs, mw, cam) {
                          sp.light(&light, &rs, mw, eye);
 -                        sp.alpha = tex_opacity;
+-                        let colour = match (&side.img, side.mode) {
+-                            (Some(img), m) if m != 0 => {
 +                        sp.alpha = side.alpha;
-                         let colour = match (&side.img, side.mode) {
-                             (Some(img), m) if m != 0 => {
++                        let tinted = if side.mode == 1 { [1.0; 3] } else { [tex_color[0], tex_color[1], tex_color[2]] };
++                        match (&side.img, side_back) {
++                            (Some(_), Some(back)) => {
++                                sp.back = back;
++                                sp.edge = Some([(ed[0] / len) as f32, (ed[1] / len) as f32]);
++                                sp.tint = std::array::from_fn(|q| sp.tint[q] * tinted[q]);
++                            }
++                            (Some(img), None) => {
                                  let (c, _) = unpremul(img.sample_bilinear(cs[0] as f64, cs[1] as f64));
-@@ -479,6 +774,7 @@ pub(super) fn shatter_impl(ctx: &EffectCtx, b: &Buf) -> ShatterPlan {
+-                                if m == 2 { std::array::from_fn(|q| c[q] * tex_color[q]) } else { c }
++                                sp.flat = Some(std::array::from_fn(|q| c[q] * tinted[q]));
+                             }
+-                            _ => [tex_color[0], tex_color[1], tex_color[2]],
+-                        };
+-                        sp.flat = Some(colour);
++                            _ => sp.flat = Some(tinted),
++                        }
++                        sp.under(face);
+                         out.push(sp);
+                     }
+                 }
+             }
+-            out.push(pc);
+             out.into_iter()
+         })
          .collect();
      sort_far_first(&mut pieces);
      if view == 0 {
@@ -28962,6 +29801,31 @@ index 63bb04aec..a217bbee4 100644
          let tex = |i: &Option<Image>| i.clone().map(PieceTex::Image);
          let front_t = tex(&front.img).unwrap_or(PieceTex::Layer);
          let back_t = tex(&backf.img).unwrap_or_else(|| front_t.clone());
+@@ -530,3 +1236,24 @@ pub(super) fn shatter_impl(ctx: &EffectCtx, b: &Buf) -> ShatterPlan {
+ fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+     [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// A plate of 160 × 100 thrown to the lower right at Rotation Speed 1: how it lay after half a second in
++    /// After Effects 26.0, as an axis times degrees.
++    #[test]
++    fn a_plate_wobbles_as_after_effects() {
++        let mut b = Body::default();
++        b.add(&[[-80.0, -50.0], [80.0, -50.0], [80.0, 50.0], [-80.0, 50.0]]);
++        let way = [160.0 / 42_500f64.sqrt(), 130.0 / 42_500f64.sqrt()];
++        let m = b.spun([-way[1] * TURN, way[0] * TURN, 0.0], 0.5, 0.0);
++        let angle = ((m[0][0] + m[1][1] + m[2][2] - 1.0) * 0.5).acos();
++        let k = angle.to_degrees() / (2.0 * angle.sin());
++        let got = [(m[2][1] - m[1][2]) * k, (m[0][2] - m[2][0]) * k, (m[1][0] - m[0][1]) * k];
++        for (g, w) in got.iter().zip([-90.4, 92.2, 48.4]) {
++            assert!((g - w).abs() < 0.6, "{got:?}");
++        }
++    }
++}
 diff --git a/crates/effects/src/sim2/surfaces.rs b/crates/effects/src/sim2/surfaces.rs
 index bf3dcb73c..cb43c39a6 100644
 --- a/crates/effects/src/sim2/surfaces.rs
@@ -29513,7 +30377,7 @@ index bf3dcb73c..cb43c39a6 100644
          let plan = crate::sim::SpritePlan { sprites: lines, tints: vec![], acc: Acc::Over, post: crate::sim::Post::OverBlack };
          if plan_only {
 diff --git a/crates/effects/src/sim2/tests.rs b/crates/effects/src/sim2/tests.rs
-index 68d1a9b9c..33ae98641 100644
+index 68d1a9b9c..5415a541a 100644
 --- a/crates/effects/src/sim2/tests.rs
 +++ b/crates/effects/src/sim2/tests.rs
 @@ -25,13 +25,13 @@ fn sum_diff(a: &Image, b: &Image) -> f32 {
@@ -29678,6 +30542,80 @@ index 68d1a9b9c..33ae98641 100644
  }
  
  /// Card Dance's lit face normal follows the scaled card whatever the Transformation Order: with
+@@ -640,3 +701,73 @@ fn card_dance_normal_follows_non_uniform_scale() {
+         assert!(!piece.back, "X Scale {sx}: the card shows its front");
+     }
+ }
++
++/// Where the pieces are at three tenths of a second, read off After Effects 26.0: Hexagons, Repetitions 6, a force of
++/// Strength 1 at the middle of a 640×360 layer. (Their edges down the middle of the picture.)
++#[test]
++fn shatter_throws_pieces_as_after_effects() {
++    let v = [
++        ("view", Value::Enum(0)),
++        ("shape/pattern", Value::Enum(2)),
++        ("shape/repetitions", num(6.0)),
++        ("shape/extrusionDepth", num(0.0)),
++        ("physics/randomness", num(0.0)),
++        ("physics/massVariance", num(0.0)),
++        ("physics/gravity", num(0.0)),
++        ("physics/viscosity", num(0.0)),
++        ("physics/rotationSpeed", num(0.0)),
++        ("force1/force1Position", pt(320.0, 180.0)),
++        ("force1/force1Depth", num(0.1)),
++        ("force1/force1Radius", num(2.0)),
++        ("force1/force1Strength", num(1.0)),
++        ("shape/origin", pt(320.0, 180.0)),
++        ("cameraPosition/cameraZ", num(2.0)),
++        ("cornerPins/autoFocalLength", Value::Bool(false)),
++    ];
++    let out = run("ec.sim.shatter", &v, Image::filled(640, 360, [1.0; 4]), 0.3);
++    let a = |y: usize| out.data[y * 640 + 320][3];
++    // (A gap's edge lies as far into its pixel as the piece covers it.)
++    let mut edges = Vec::new();
++    let mut y = 0;
++    while y < 359 {
++        if (a(y) < 0.02 && a(y + 1) >= 0.02) || (a(y) > 0.98 && a(y + 1) <= 0.98) {
++            let end = (y + 1..360).find(|&j| !(0.02..=0.98).contains(&a(j))).unwrap_or(360);
++            let part: f32 = (y + 1..end).map(a).sum();
++            edges.push(if a(y) < 0.5 { end as f32 - part } else { (y + 1) as f32 + part });
++            y = end;
++        } else {
++            y += 1;
++        }
++    }
++    let want = [7.78, 70.16, 72.88, 135.23, 148.75, 211.25, 224.77, 287.12, 289.84, 352.78];
++    assert_eq!(edges.len(), want.len(), "{edges:?}");
++    for (e, w) in edges.iter().zip(want) {
++        assert!((e - w).abs() < 0.5, "{edges:?}");
++    }
++}
++
++/// A Radius that opens half a second in sets the pieces off then: from there on they fly as from the start.
++#[test]
++fn shatter_waits_for_its_force() {
++    struct Late;
++    impl crate::EffectHost for Late {
++        fn layer(&self, _: u64, _: bool) -> Option<crate::LayerPixels> {
++            None
++        }
++        fn audio(&self, _: u64, _: f64, _: usize, _: u32) -> Option<Vec<f32>> {
++            None
++        }
++        fn param_at(&self, _: usize, id: &str, time: f64) -> Option<Value> {
++            (id == "force1/force1Radius").then(|| num(if time < 0.499 { 0.0 } else { 2.0 }))
++        }
++        fn param_is_static(&self, _: usize, id: &str) -> bool {
++            id != "force1/force1Radius"
++        }
++    }
++    let v = [("view", Value::Enum(0)), ("force1/force1Position", pt(32.0, 18.0)), ("force1/force1Radius", num(2.0)), ("physics/viscosity", num(0.3))];
++    let src = ramp(64, 36);
++    let late = |t: f64| run_fx("ec.sim.shatter", &v, src.clone(), t, EffectEnv { host: Some(&Late), ..Default::default() }).img;
++    assert!(max_diff(&late(0.45), &run("ec.sim.shatter", &v, src.clone(), 0.0)) < 1e-3);
++    assert!(max_diff(&late(0.9), &run("ec.sim.shatter", &v, src.clone(), 0.4)) < 1e-3);
++    assert!(sum_diff(&late(0.9), &src) > 10.0);
++}
 diff --git a/crates/effects/src/sim3.rs b/crates/effects/src/sim3.rs
 index f3863fb9a..1a2205ab9 100644
 --- a/crates/effects/src/sim3.rs
@@ -34347,7 +35285,7 @@ index bfc4f12a2..58e6cf377 100644
  ec.color.colorlink/3/8bpc/t1.3 0xbbf4d5c846df587a
  ec.color.colorlink/3/32bpc/t0.4 0xa0e34caa39618d1e
 diff --git a/crates/effects/tests/it/golden/particle.linux-x86_64.txt b/crates/effects/tests/it/golden/particle.linux-x86_64.txt
-index af7338884..9bdab64e2 100644
+index af7338884..1380cc22e 100644
 --- a/crates/effects/tests/it/golden/particle.linux-x86_64.txt
 +++ b/crates/effects/tests/it/golden/particle.linux-x86_64.txt
 @@ -1,145 +1,145 @@
@@ -34806,14 +35744,14 @@ index af7338884..9bdab64e2 100644
 +ec.sim.ccballaction/0/8bpc/half/t1.5 0x0f4a0b6e65e3b052
 +ec.sim.ccballaction/0/8bpc/half/t0.8 0x0f4a0b6e65e3b052
 +ec.sim.ccballaction/0/8bpc/half/t2.2 0x0f4a0b6e65e3b052
-+ec.sim.ccballaction/1/8bpc/t0.5 0xd45f51b280663219
-+ec.sim.ccballaction/1/8bpc/t1.5 0xd45f51b280663219
-+ec.sim.ccballaction/1/8bpc/t0.8 0xd45f51b280663219
-+ec.sim.ccballaction/1/8bpc/t2.2 0xd45f51b280663219
-+ec.sim.ccballaction/1/32bpc/t0.5 0xb6c7b4795e895e82
-+ec.sim.ccballaction/1/32bpc/t1.5 0xb6c7b4795e895e82
-+ec.sim.ccballaction/1/32bpc/t0.8 0xb6c7b4795e895e82
-+ec.sim.ccballaction/1/32bpc/t2.2 0xb6c7b4795e895e82
++ec.sim.ccballaction/1/8bpc/t0.5 0x4fbc02bcdfaf5299
++ec.sim.ccballaction/1/8bpc/t1.5 0x4fbc02bcdfaf5299
++ec.sim.ccballaction/1/8bpc/t0.8 0x4fbc02bcdfaf5299
++ec.sim.ccballaction/1/8bpc/t2.2 0x4fbc02bcdfaf5299
++ec.sim.ccballaction/1/32bpc/t0.5 0x42d48ba83a7befdd
++ec.sim.ccballaction/1/32bpc/t1.5 0x42d48ba83a7befdd
++ec.sim.ccballaction/1/32bpc/t0.8 0x42d48ba83a7befdd
++ec.sim.ccballaction/1/32bpc/t2.2 0x42d48ba83a7befdd
 +ec.sim.ccballaction/2/8bpc/t0.5 0xbbd92d19e56d5e04
 +ec.sim.ccballaction/2/8bpc/t1.5 0xbbd92d19e56d5e04
 +ec.sim.ccballaction/2/8bpc/t0.8 0xbbd92d19e56d5e04
@@ -34822,41 +35760,41 @@ index af7338884..9bdab64e2 100644
 +ec.sim.ccballaction/2/32bpc/t1.5 0xf5b639a278cdf9b8
 +ec.sim.ccballaction/2/32bpc/t0.8 0xf5b639a278cdf9b8
 +ec.sim.ccballaction/2/32bpc/t2.2 0xf5b639a278cdf9b8
-+ec.sim.ccpixelpolly/0/8bpc/t0.5 0x6fa1374e91226a74
-+ec.sim.ccpixelpolly/0/8bpc/t1.5 0x8a1ce8529c2808b0
-+ec.sim.ccpixelpolly/0/8bpc/t0.8 0xcefb9078e7a18142
++ec.sim.ccpixelpolly/0/8bpc/t0.5 0x91189ae36d676895
++ec.sim.ccpixelpolly/0/8bpc/t1.5 0xe523f1190ab12c4c
++ec.sim.ccpixelpolly/0/8bpc/t0.8 0xd3b0f9715cfeb4b2
 +ec.sim.ccpixelpolly/0/8bpc/t2.2 0x4b2129a0221866d5
-+ec.sim.ccpixelpolly/0/32bpc/t0.5 0x188ab362a298e8c2
-+ec.sim.ccpixelpolly/0/32bpc/t1.5 0xb9164bc737a20460
-+ec.sim.ccpixelpolly/0/32bpc/t0.8 0x331f02c3129aed45
++ec.sim.ccpixelpolly/0/32bpc/t0.5 0xc8d49539226af56b
++ec.sim.ccpixelpolly/0/32bpc/t1.5 0x9d32f4795f66ec03
++ec.sim.ccpixelpolly/0/32bpc/t0.8 0xaf1b416b2d5efdac
 +ec.sim.ccpixelpolly/0/32bpc/t2.2 0x4b2129a0221866d5
-+ec.sim.ccpixelpolly/0/8bpc/half/t0.5 0xdf3ae9882add7da6
-+ec.sim.ccpixelpolly/0/8bpc/half/t1.5 0x076c39ced3ca0897
-+ec.sim.ccpixelpolly/0/8bpc/half/t0.8 0x29d95cb6873badfb
++ec.sim.ccpixelpolly/0/8bpc/half/t0.5 0xd724a9e84109ca71
++ec.sim.ccpixelpolly/0/8bpc/half/t1.5 0x40f20dbff462ae4e
++ec.sim.ccpixelpolly/0/8bpc/half/t0.8 0xb4adff7c06ba80c9
 +ec.sim.ccpixelpolly/0/8bpc/half/t2.2 0x62ba3fd81db35efd
-+ec.sim.ccpixelpolly/1/8bpc/t0.5 0x5abd8c458cd44b1c
-+ec.sim.ccpixelpolly/1/8bpc/t1.5 0x4ba36ceed85daf0e
-+ec.sim.ccpixelpolly/1/8bpc/t0.8 0xdebb4082641ca269
++ec.sim.ccpixelpolly/1/8bpc/t0.5 0xa1fef71f5227a57e
++ec.sim.ccpixelpolly/1/8bpc/t1.5 0x4b2129a0221866d5
++ec.sim.ccpixelpolly/1/8bpc/t0.8 0xc067412e4ef6a35e
 +ec.sim.ccpixelpolly/1/8bpc/t2.2 0x4b2129a0221866d5
-+ec.sim.ccpixelpolly/1/32bpc/t0.5 0xcba7b66899d7d000
-+ec.sim.ccpixelpolly/1/32bpc/t1.5 0x4bc88e5f0ef3600e
-+ec.sim.ccpixelpolly/1/32bpc/t0.8 0x22c151a898173b6d
++ec.sim.ccpixelpolly/1/32bpc/t0.5 0x63e96bce4c670a2d
++ec.sim.ccpixelpolly/1/32bpc/t1.5 0x4b2129a0221866d5
++ec.sim.ccpixelpolly/1/32bpc/t0.8 0xa7ec49a68fcbb9a1
 +ec.sim.ccpixelpolly/1/32bpc/t2.2 0x4b2129a0221866d5
-+ec.sim.ccpixelpolly/2/8bpc/t0.5 0xadb9dbfc8cf9e72f
++ec.sim.ccpixelpolly/2/8bpc/t0.5 0x398f6443c556632c
 +ec.sim.ccpixelpolly/2/8bpc/t1.5 0x4b2129a0221866d5
-+ec.sim.ccpixelpolly/2/8bpc/t0.8 0xf5932d441d059103
++ec.sim.ccpixelpolly/2/8bpc/t0.8 0x473241561471d453
 +ec.sim.ccpixelpolly/2/8bpc/t2.2 0x4b2129a0221866d5
-+ec.sim.ccpixelpolly/2/32bpc/t0.5 0xe8048d4d35349c6e
++ec.sim.ccpixelpolly/2/32bpc/t0.5 0xa667026133dcfce1
 +ec.sim.ccpixelpolly/2/32bpc/t1.5 0x4b2129a0221866d5
-+ec.sim.ccpixelpolly/2/32bpc/t0.8 0x2327e6dbb1b24a5d
++ec.sim.ccpixelpolly/2/32bpc/t0.8 0x39c54578ee6e45fe
 +ec.sim.ccpixelpolly/2/32bpc/t2.2 0x4b2129a0221866d5
-+ec.sim.ccpixelpolly/3/8bpc/t0.5 0x204ab12d93531650
++ec.sim.ccpixelpolly/3/8bpc/t0.5 0x64b90c848702dd78
 +ec.sim.ccpixelpolly/3/8bpc/t1.5 0x4b2129a0221866d5
-+ec.sim.ccpixelpolly/3/8bpc/t0.8 0x46fca6c88a2e64fd
++ec.sim.ccpixelpolly/3/8bpc/t0.8 0xd776be1d3fc2d736
 +ec.sim.ccpixelpolly/3/8bpc/t2.2 0x4b2129a0221866d5
-+ec.sim.ccpixelpolly/3/32bpc/t0.5 0xac13f3398c32cc5b
++ec.sim.ccpixelpolly/3/32bpc/t0.5 0xb314c6d895cc14d4
 +ec.sim.ccpixelpolly/3/32bpc/t1.5 0x4b2129a0221866d5
-+ec.sim.ccpixelpolly/3/32bpc/t0.8 0xf836c8c47e22523a
++ec.sim.ccpixelpolly/3/32bpc/t0.8 0x8ef5c2e1d167f87d
 +ec.sim.ccpixelpolly/3/32bpc/t2.2 0x4b2129a0221866d5
  ec.sim.ccscatterize/0/8bpc/t0.5 0x8ad88caae775ea83
  ec.sim.ccscatterize/0/8bpc/t1.5 0x8ad88caae775ea83
@@ -34881,27 +35819,27 @@ index af7338884..9bdab64e2 100644
 -ec.sim.ccscatterize/2/32bpc/t1.5 0x95f58900dc6d6f58
 -ec.sim.ccscatterize/2/32bpc/t0.8 0x95f58900dc6d6f58
 -ec.sim.ccscatterize/2/32bpc/t2.2 0x95f58900dc6d6f58
-+ec.sim.ccscatterize/1/8bpc/t0.5 0xf729bff109613eb6
-+ec.sim.ccscatterize/1/8bpc/t1.5 0xf729bff109613eb6
-+ec.sim.ccscatterize/1/8bpc/t0.8 0xf729bff109613eb6
-+ec.sim.ccscatterize/1/8bpc/t2.2 0xf729bff109613eb6
-+ec.sim.ccscatterize/1/32bpc/t0.5 0xf299e4d616805beb
-+ec.sim.ccscatterize/1/32bpc/t1.5 0xf299e4d616805beb
-+ec.sim.ccscatterize/1/32bpc/t0.8 0xf299e4d616805beb
-+ec.sim.ccscatterize/1/32bpc/t2.2 0xf299e4d616805beb
-+ec.sim.ccscatterize/2/8bpc/t0.5 0x507237cdfda477e1
-+ec.sim.ccscatterize/2/8bpc/t1.5 0x507237cdfda477e1
-+ec.sim.ccscatterize/2/8bpc/t0.8 0x507237cdfda477e1
-+ec.sim.ccscatterize/2/8bpc/t2.2 0x507237cdfda477e1
-+ec.sim.ccscatterize/2/32bpc/t0.5 0x80ffa1f95adbbb6a
-+ec.sim.ccscatterize/2/32bpc/t1.5 0x80ffa1f95adbbb6a
-+ec.sim.ccscatterize/2/32bpc/t0.8 0x80ffa1f95adbbb6a
-+ec.sim.ccscatterize/2/32bpc/t2.2 0x80ffa1f95adbbb6a
++ec.sim.ccscatterize/1/8bpc/t0.5 0x36f068d91ab6aaa0
++ec.sim.ccscatterize/1/8bpc/t1.5 0x36f068d91ab6aaa0
++ec.sim.ccscatterize/1/8bpc/t0.8 0x36f068d91ab6aaa0
++ec.sim.ccscatterize/1/8bpc/t2.2 0x36f068d91ab6aaa0
++ec.sim.ccscatterize/1/32bpc/t0.5 0xdfd064f158f0a19b
++ec.sim.ccscatterize/1/32bpc/t1.5 0xdfd064f158f0a19b
++ec.sim.ccscatterize/1/32bpc/t0.8 0xdfd064f158f0a19b
++ec.sim.ccscatterize/1/32bpc/t2.2 0xdfd064f158f0a19b
++ec.sim.ccscatterize/2/8bpc/t0.5 0xaee256be9ae9c3f3
++ec.sim.ccscatterize/2/8bpc/t1.5 0xaee256be9ae9c3f3
++ec.sim.ccscatterize/2/8bpc/t0.8 0xaee256be9ae9c3f3
++ec.sim.ccscatterize/2/8bpc/t2.2 0xaee256be9ae9c3f3
++ec.sim.ccscatterize/2/32bpc/t0.5 0x06995fed8d17d0b7
++ec.sim.ccscatterize/2/32bpc/t1.5 0x06995fed8d17d0b7
++ec.sim.ccscatterize/2/32bpc/t0.8 0x06995fed8d17d0b7
++ec.sim.ccscatterize/2/32bpc/t2.2 0x06995fed8d17d0b7
  ec.noise.curlnoise/0/8bpc/t0.5 0xce5b0d9a6bbe529c
  ec.noise.curlnoise/0/8bpc/t1.5 0xce5b0d9a6bbe529c
  ec.noise.curlnoise/0/8bpc/t0.8 0xce5b0d9a6bbe529c
 diff --git a/crates/effects/tests/it/golden/sim.linux-x86_64.txt b/crates/effects/tests/it/golden/sim.linux-x86_64.txt
-index 43c8f7cc1..d656f2be3 100644
+index 43c8f7cc1..514cb11a5 100644
 --- a/crates/effects/tests/it/golden/sim.linux-x86_64.txt
 +++ b/crates/effects/tests/it/golden/sim.linux-x86_64.txt
 @@ -1,406 +1,406 @@
@@ -35367,26 +36305,26 @@ index 43c8f7cc1..d656f2be3 100644
 +ec.sim.ccsnowfall/2/32bpc/t1.5 0xfe885647a22563f6
 +ec.sim.ccsnowfall/2/32bpc/t0.8 0x4aaa84c544dbf3bf
 +ec.sim.ccsnowfall/2/32bpc/t2.2 0x6e3aadffeaec1bbf
-+ec.sim.ccstarburst/0/8bpc/t0.5 0x1e165054a0e43b1b
-+ec.sim.ccstarburst/0/8bpc/t1.5 0xf39b2f429850191d
-+ec.sim.ccstarburst/0/8bpc/t0.8 0x6b333689aea24095
-+ec.sim.ccstarburst/0/8bpc/t2.2 0xca2a6302d72eb349
-+ec.sim.ccstarburst/0/32bpc/t0.5 0xadc05067f34d17ed
-+ec.sim.ccstarburst/0/32bpc/t1.5 0x6f91c0e57ed2cffb
-+ec.sim.ccstarburst/0/32bpc/t0.8 0x4e9b431f71d79db0
-+ec.sim.ccstarburst/0/32bpc/t2.2 0x00b4ec26b2779998
-+ec.sim.ccstarburst/0/8bpc/half/t0.5 0x30336e1049c6eeef
-+ec.sim.ccstarburst/0/8bpc/half/t1.5 0x13db08044acdbc19
-+ec.sim.ccstarburst/0/8bpc/half/t0.8 0x8ac728ee1a53cd29
-+ec.sim.ccstarburst/0/8bpc/half/t2.2 0x0bf4304f8ce31bea
-+ec.sim.ccstarburst/1/8bpc/t0.5 0x4cdb1da3a1fda097
-+ec.sim.ccstarburst/1/8bpc/t1.5 0xd1f6a0c58c6de7a2
-+ec.sim.ccstarburst/1/8bpc/t0.8 0xd9a1b2a7b5aeea33
-+ec.sim.ccstarburst/1/8bpc/t2.2 0x41f696ba1e998249
-+ec.sim.ccstarburst/1/32bpc/t0.5 0x78a70a2983e02f6a
-+ec.sim.ccstarburst/1/32bpc/t1.5 0xadd3f7ce9ef372a9
-+ec.sim.ccstarburst/1/32bpc/t0.8 0x6ea16d564f2865c8
-+ec.sim.ccstarburst/1/32bpc/t2.2 0x96dd93969e19f853
++ec.sim.ccstarburst/0/8bpc/t0.5 0xb43768db0a715137
++ec.sim.ccstarburst/0/8bpc/t1.5 0x0f293998129deecc
++ec.sim.ccstarburst/0/8bpc/t0.8 0x3d2ebb1b4db84643
++ec.sim.ccstarburst/0/8bpc/t2.2 0xd532dfe7ef89a671
++ec.sim.ccstarburst/0/32bpc/t0.5 0x2c477894add560ce
++ec.sim.ccstarburst/0/32bpc/t1.5 0xf259e2574022fc71
++ec.sim.ccstarburst/0/32bpc/t0.8 0xe62b53a3a5f96a04
++ec.sim.ccstarburst/0/32bpc/t2.2 0x259d468db3332765
++ec.sim.ccstarburst/0/8bpc/half/t0.5 0xfff37f5e84ada36b
++ec.sim.ccstarburst/0/8bpc/half/t1.5 0x32b410003213f0b1
++ec.sim.ccstarburst/0/8bpc/half/t0.8 0xbb3a400332b9e3db
++ec.sim.ccstarburst/0/8bpc/half/t2.2 0xc5aaf77bd87c7041
++ec.sim.ccstarburst/1/8bpc/t0.5 0x0b5cdae8b3049227
++ec.sim.ccstarburst/1/8bpc/t1.5 0x56debd8e6cbefdab
++ec.sim.ccstarburst/1/8bpc/t0.8 0x53a45f48e1f4544d
++ec.sim.ccstarburst/1/8bpc/t2.2 0xeb194e57591484cb
++ec.sim.ccstarburst/1/32bpc/t0.5 0x08cf837ab4a07301
++ec.sim.ccstarburst/1/32bpc/t1.5 0x8b08b60f6ea93d06
++ec.sim.ccstarburst/1/32bpc/t0.8 0x8f712daf096acdbe
++ec.sim.ccstarburst/1/32bpc/t2.2 0xac66e51a8df65192
 +ec.sim.ccbubbles/0/8bpc/t0.5 0xd9e771c4de36c239
 +ec.sim.ccbubbles/0/8bpc/t1.5 0x8bd4fd9d1608a03f
 +ec.sim.ccbubbles/0/8bpc/t0.8 0x1cc33b44229c5065
@@ -35591,86 +36529,86 @@ index 43c8f7cc1..d656f2be3 100644
 +ec.sim.foam/5/32bpc/t1.5 0x459fc94dabf49628
 +ec.sim.foam/5/32bpc/t0.8 0x32e014f0ac39b854
 +ec.sim.foam/5/32bpc/t2.2 0x9a54dea8df091487
-+ec.sim.shatter/0/8bpc/t0.5 0x738d54f3ebcae14e
-+ec.sim.shatter/0/8bpc/t1.5 0x738d54f3ebcae14e
-+ec.sim.shatter/0/8bpc/t0.8 0x738d54f3ebcae14e
-+ec.sim.shatter/0/8bpc/t2.2 0x738d54f3ebcae14e
-+ec.sim.shatter/0/32bpc/t0.5 0xf62882dd775d9779
-+ec.sim.shatter/0/32bpc/t1.5 0x7c2b8cef356c8909
-+ec.sim.shatter/0/32bpc/t0.8 0xd2f8e817f966b843
-+ec.sim.shatter/0/32bpc/t2.2 0xe5915ee60a53ee36
-+ec.sim.shatter/0/8bpc/half/t0.5 0x02c95cd376db1bec
-+ec.sim.shatter/0/8bpc/half/t1.5 0x02c95cd376db1bec
-+ec.sim.shatter/0/8bpc/half/t0.8 0x02c95cd376db1bec
-+ec.sim.shatter/0/8bpc/half/t2.2 0x02c95cd376db1bec
-+ec.sim.shatter/1/8bpc/t0.5 0x927f8d7ac31591e4
-+ec.sim.shatter/1/8bpc/t1.5 0x9b75a4b98ec6148a
-+ec.sim.shatter/1/8bpc/t0.8 0x40e93422ce5338fb
-+ec.sim.shatter/1/8bpc/t2.2 0xb0ace5c0d6eedd7b
-+ec.sim.shatter/1/32bpc/t0.5 0xa2e56697a363ec4c
-+ec.sim.shatter/1/32bpc/t1.5 0x256a40bd91039394
-+ec.sim.shatter/1/32bpc/t0.8 0x5de926a72605eb1e
-+ec.sim.shatter/1/32bpc/t2.2 0x0173e333283d9d48
-+ec.sim.shatter/2/8bpc/t0.5 0x603226da6b888cd3
-+ec.sim.shatter/2/8bpc/t1.5 0x603226da6b888cd3
-+ec.sim.shatter/2/8bpc/t0.8 0x603226da6b888cd3
-+ec.sim.shatter/2/8bpc/t2.2 0x603226da6b888cd3
-+ec.sim.shatter/2/32bpc/t0.5 0x057b8a3de80df6b6
-+ec.sim.shatter/2/32bpc/t1.5 0x057b8a3de80df6b6
-+ec.sim.shatter/2/32bpc/t0.8 0x057b8a3de80df6b6
-+ec.sim.shatter/2/32bpc/t2.2 0x057b8a3de80df6b6
-+ec.sim.shatter/3/8bpc/t0.5 0x7156f5ac748a2e51
-+ec.sim.shatter/3/8bpc/t1.5 0x4c80db5eecc3ae6f
-+ec.sim.shatter/3/8bpc/t0.8 0xf95a98352bcd9468
-+ec.sim.shatter/3/8bpc/t2.2 0xc79b17e4cef779d5
-+ec.sim.shatter/3/32bpc/t0.5 0x3a58dbb3f1fd934c
-+ec.sim.shatter/3/32bpc/t1.5 0xe2f2256fa7d588a7
-+ec.sim.shatter/3/32bpc/t0.8 0x7aeb16f64f36660d
-+ec.sim.shatter/3/32bpc/t2.2 0x3adb01540ebe1472
-+ec.sim.shatter/4/8bpc/t0.5 0xd89669c247fad5f5
-+ec.sim.shatter/4/8bpc/t1.5 0xe7da86824cfdfa84
-+ec.sim.shatter/4/8bpc/t0.8 0xd8030fc24ab1f544
-+ec.sim.shatter/4/8bpc/t2.2 0xb90540856491e068
-+ec.sim.shatter/4/32bpc/t0.5 0x17f396145b1c7c22
-+ec.sim.shatter/4/32bpc/t1.5 0xbd1f1824ba013301
-+ec.sim.shatter/4/32bpc/t0.8 0x29af3da67b3c5eee
-+ec.sim.shatter/4/32bpc/t2.2 0xd85a3d71fef9bf70
-+ec.sim.shatter/5/8bpc/t0.5 0xe933609e05a5fd28
-+ec.sim.shatter/5/8bpc/t1.5 0x830245d14169ed22
-+ec.sim.shatter/5/8bpc/t0.8 0x66130b9d5e4db971
-+ec.sim.shatter/5/8bpc/t2.2 0xc67de3e37eee49a3
-+ec.sim.shatter/5/32bpc/t0.5 0x436ca60d5b330f45
-+ec.sim.shatter/5/32bpc/t1.5 0x3be2d2e8c2734972
-+ec.sim.shatter/5/32bpc/t0.8 0xef39be940d5d1e28
-+ec.sim.shatter/5/32bpc/t2.2 0x58d058821b1637fb
-+ec.sim.shatter/6/8bpc/t0.5 0x7677daf51194639f
-+ec.sim.shatter/6/8bpc/t1.5 0xbe739924145086dd
-+ec.sim.shatter/6/8bpc/t0.8 0xf83300967d89d21d
-+ec.sim.shatter/6/8bpc/t2.2 0x1d2ada36fb7a309f
-+ec.sim.shatter/6/32bpc/t0.5 0xaa1573da449b8ff3
-+ec.sim.shatter/6/32bpc/t1.5 0x4210f2bf3fb503f8
-+ec.sim.shatter/6/32bpc/t0.8 0xdd72933242b1525e
-+ec.sim.shatter/6/32bpc/t2.2 0x54b7081d8275b093
-+ec.sim.carddance/0/8bpc/t0.5 0x8670b92ffc787f4a
-+ec.sim.carddance/0/8bpc/t1.5 0x8670b92ffc787f4a
-+ec.sim.carddance/0/8bpc/t0.8 0x8670b92ffc787f4a
-+ec.sim.carddance/0/8bpc/t2.2 0x8670b92ffc787f4a
-+ec.sim.carddance/0/32bpc/t0.5 0x3cb54e07b3d17efa
-+ec.sim.carddance/0/32bpc/t1.5 0x3cb54e07b3d17efa
-+ec.sim.carddance/0/32bpc/t0.8 0x3cb54e07b3d17efa
-+ec.sim.carddance/0/32bpc/t2.2 0x3cb54e07b3d17efa
-+ec.sim.carddance/0/8bpc/half/t0.5 0xc859e37bea42cbd2
-+ec.sim.carddance/0/8bpc/half/t1.5 0xc859e37bea42cbd2
-+ec.sim.carddance/0/8bpc/half/t0.8 0xc859e37bea42cbd2
-+ec.sim.carddance/0/8bpc/half/t2.2 0xc859e37bea42cbd2
-+ec.sim.carddance/1/8bpc/t0.5 0xfbe57f7e0e4a867a
-+ec.sim.carddance/1/8bpc/t1.5 0xfbe57f7e0e4a867a
-+ec.sim.carddance/1/8bpc/t0.8 0xfbe57f7e0e4a867a
-+ec.sim.carddance/1/8bpc/t2.2 0xfbe57f7e0e4a867a
-+ec.sim.carddance/1/32bpc/t0.5 0xc221f4f69b96a7b2
-+ec.sim.carddance/1/32bpc/t1.5 0xc221f4f69b96a7b2
-+ec.sim.carddance/1/32bpc/t0.8 0xc221f4f69b96a7b2
-+ec.sim.carddance/1/32bpc/t2.2 0xc221f4f69b96a7b2
++ec.sim.shatter/0/8bpc/t0.5 0xee269cf01d0ba421
++ec.sim.shatter/0/8bpc/t1.5 0xee269cf01d0ba421
++ec.sim.shatter/0/8bpc/t0.8 0xee269cf01d0ba421
++ec.sim.shatter/0/8bpc/t2.2 0xee269cf01d0ba421
++ec.sim.shatter/0/32bpc/t0.5 0xa897bf1e097c0b7c
++ec.sim.shatter/0/32bpc/t1.5 0xa897bf1e097c0b7c
++ec.sim.shatter/0/32bpc/t0.8 0xa897bf1e097c0b7c
++ec.sim.shatter/0/32bpc/t2.2 0xa897bf1e097c0b7c
++ec.sim.shatter/0/8bpc/half/t0.5 0x19b9789f0dded7d5
++ec.sim.shatter/0/8bpc/half/t1.5 0x19b9789f0dded7d5
++ec.sim.shatter/0/8bpc/half/t0.8 0x19b9789f0dded7d5
++ec.sim.shatter/0/8bpc/half/t2.2 0x19b9789f0dded7d5
++ec.sim.shatter/1/8bpc/t0.5 0xaf3b2124e90c5736
++ec.sim.shatter/1/8bpc/t1.5 0x150fe1b088f3b688
++ec.sim.shatter/1/8bpc/t0.8 0x27780848a6043306
++ec.sim.shatter/1/8bpc/t2.2 0x535efd9ecc53ee4f
++ec.sim.shatter/1/32bpc/t0.5 0x497456e5cd2e5506
++ec.sim.shatter/1/32bpc/t1.5 0x47e183ad43a87fa7
++ec.sim.shatter/1/32bpc/t0.8 0xd5ab307775fc66f1
++ec.sim.shatter/1/32bpc/t2.2 0xa3ceac5488848af7
++ec.sim.shatter/2/8bpc/t0.5 0xfaa841efc6500275
++ec.sim.shatter/2/8bpc/t1.5 0xfaa841efc6500275
++ec.sim.shatter/2/8bpc/t0.8 0xfaa841efc6500275
++ec.sim.shatter/2/8bpc/t2.2 0xfaa841efc6500275
++ec.sim.shatter/2/32bpc/t0.5 0xe17a807defd51b00
++ec.sim.shatter/2/32bpc/t1.5 0xe17a807defd51b00
++ec.sim.shatter/2/32bpc/t0.8 0xe17a807defd51b00
++ec.sim.shatter/2/32bpc/t2.2 0xe17a807defd51b00
++ec.sim.shatter/3/8bpc/t0.5 0x199249b4e718c0e2
++ec.sim.shatter/3/8bpc/t1.5 0x2e087c3d152f7df5
++ec.sim.shatter/3/8bpc/t0.8 0xcd4824f8c3fa89ca
++ec.sim.shatter/3/8bpc/t2.2 0x88af9832741f2159
++ec.sim.shatter/3/32bpc/t0.5 0xba680d369b769b77
++ec.sim.shatter/3/32bpc/t1.5 0x1b58aece50c42388
++ec.sim.shatter/3/32bpc/t0.8 0x0a85a62dfd75349c
++ec.sim.shatter/3/32bpc/t2.2 0xf036f70f5d879ea1
++ec.sim.shatter/4/8bpc/t0.5 0x2ec6913824164855
++ec.sim.shatter/4/8bpc/t1.5 0x40ca94530c3b56bf
++ec.sim.shatter/4/8bpc/t0.8 0x3e1e8f7bd0dd76b5
++ec.sim.shatter/4/8bpc/t2.2 0x896d54528ba40088
++ec.sim.shatter/4/32bpc/t0.5 0xbb302ec73241acc9
++ec.sim.shatter/4/32bpc/t1.5 0x459ddc3c1b924ecc
++ec.sim.shatter/4/32bpc/t0.8 0x8f645ea342598cd1
++ec.sim.shatter/4/32bpc/t2.2 0xae847ba9f42b2832
++ec.sim.shatter/5/8bpc/t0.5 0x24486efc4f1fc36d
++ec.sim.shatter/5/8bpc/t1.5 0xfa8c76ccb25b2129
++ec.sim.shatter/5/8bpc/t0.8 0x84b57d7552d2b214
++ec.sim.shatter/5/8bpc/t2.2 0x0be6572d476cb6c5
++ec.sim.shatter/5/32bpc/t0.5 0xc4defaf484a8d0ad
++ec.sim.shatter/5/32bpc/t1.5 0xfbf52d8efe9801ae
++ec.sim.shatter/5/32bpc/t0.8 0x59e277f88f3f2eb7
++ec.sim.shatter/5/32bpc/t2.2 0x6109d80f5b02edc4
++ec.sim.shatter/6/8bpc/t0.5 0x4728c3d6c76152a4
++ec.sim.shatter/6/8bpc/t1.5 0x648014aaa8671597
++ec.sim.shatter/6/8bpc/t0.8 0x4a8d22dbd1c2ec22
++ec.sim.shatter/6/8bpc/t2.2 0x23102661752f5a08
++ec.sim.shatter/6/32bpc/t0.5 0x3fd30aca0c5f3e2d
++ec.sim.shatter/6/32bpc/t1.5 0x15c8ddd2f966e017
++ec.sim.shatter/6/32bpc/t0.8 0x774166845efdf3d2
++ec.sim.shatter/6/32bpc/t2.2 0x7727b3040b3a6b62
++ec.sim.carddance/0/8bpc/t0.5 0x02c5cde0bf83fe58
++ec.sim.carddance/0/8bpc/t1.5 0x02c5cde0bf83fe58
++ec.sim.carddance/0/8bpc/t0.8 0x02c5cde0bf83fe58
++ec.sim.carddance/0/8bpc/t2.2 0x02c5cde0bf83fe58
++ec.sim.carddance/0/32bpc/t0.5 0x6c5e715019f523da
++ec.sim.carddance/0/32bpc/t1.5 0x6c5e715019f523da
++ec.sim.carddance/0/32bpc/t0.8 0x6c5e715019f523da
++ec.sim.carddance/0/32bpc/t2.2 0x6c5e715019f523da
++ec.sim.carddance/0/8bpc/half/t0.5 0x455f7d01678155b0
++ec.sim.carddance/0/8bpc/half/t1.5 0x455f7d01678155b0
++ec.sim.carddance/0/8bpc/half/t0.8 0x455f7d01678155b0
++ec.sim.carddance/0/8bpc/half/t2.2 0x455f7d01678155b0
++ec.sim.carddance/1/8bpc/t0.5 0xc6baa3713ed63f85
++ec.sim.carddance/1/8bpc/t1.5 0xc6baa3713ed63f85
++ec.sim.carddance/1/8bpc/t0.8 0xc6baa3713ed63f85
++ec.sim.carddance/1/8bpc/t2.2 0xc6baa3713ed63f85
++ec.sim.carddance/1/32bpc/t0.5 0x5e3d6267ab9789eb
++ec.sim.carddance/1/32bpc/t1.5 0x5e3d6267ab9789eb
++ec.sim.carddance/1/32bpc/t0.8 0x5e3d6267ab9789eb
++ec.sim.carddance/1/32bpc/t2.2 0x5e3d6267ab9789eb
 +ec.sim.carddance/2/8bpc/t0.5 0xc2b8a34737e9f225
 +ec.sim.carddance/2/8bpc/t1.5 0xc2b8a34737e9f225
 +ec.sim.carddance/2/8bpc/t0.8 0xc2b8a34737e9f225
@@ -35679,34 +36617,34 @@ index 43c8f7cc1..d656f2be3 100644
 +ec.sim.carddance/2/32bpc/t1.5 0x9d983915a921c7b5
 +ec.sim.carddance/2/32bpc/t0.8 0x9d983915a921c7b5
 +ec.sim.carddance/2/32bpc/t2.2 0x9d983915a921c7b5
-+ec.transition.cardwipe/0/8bpc/t0.5 0x80f051a15e998f3b
-+ec.transition.cardwipe/0/8bpc/t1.5 0x80f051a15e998f3b
-+ec.transition.cardwipe/0/8bpc/t0.8 0x80f051a15e998f3b
-+ec.transition.cardwipe/0/8bpc/t2.2 0x80f051a15e998f3b
-+ec.transition.cardwipe/0/32bpc/t0.5 0x912bc6cbe5a1b2be
-+ec.transition.cardwipe/0/32bpc/t1.5 0x912bc6cbe5a1b2be
-+ec.transition.cardwipe/0/32bpc/t0.8 0x912bc6cbe5a1b2be
-+ec.transition.cardwipe/0/32bpc/t2.2 0x912bc6cbe5a1b2be
-+ec.transition.cardwipe/0/8bpc/half/t0.5 0x0c91adcb2f6e9a3f
-+ec.transition.cardwipe/0/8bpc/half/t1.5 0x0c91adcb2f6e9a3f
-+ec.transition.cardwipe/0/8bpc/half/t0.8 0x0c91adcb2f6e9a3f
-+ec.transition.cardwipe/0/8bpc/half/t2.2 0x0c91adcb2f6e9a3f
-+ec.transition.cardwipe/1/8bpc/t0.5 0x23edd3548fe8bf80
-+ec.transition.cardwipe/1/8bpc/t1.5 0x23edd3548fe8bf80
-+ec.transition.cardwipe/1/8bpc/t0.8 0x23edd3548fe8bf80
-+ec.transition.cardwipe/1/8bpc/t2.2 0x23edd3548fe8bf80
-+ec.transition.cardwipe/1/32bpc/t0.5 0x35452039392e21a9
-+ec.transition.cardwipe/1/32bpc/t1.5 0x35452039392e21a9
-+ec.transition.cardwipe/1/32bpc/t0.8 0x35452039392e21a9
-+ec.transition.cardwipe/1/32bpc/t2.2 0x35452039392e21a9
++ec.transition.cardwipe/0/8bpc/t0.5 0x34ab1b7b92a5adc2
++ec.transition.cardwipe/0/8bpc/t1.5 0x34ab1b7b92a5adc2
++ec.transition.cardwipe/0/8bpc/t0.8 0x34ab1b7b92a5adc2
++ec.transition.cardwipe/0/8bpc/t2.2 0x34ab1b7b92a5adc2
++ec.transition.cardwipe/0/32bpc/t0.5 0x10d83d794eaade07
++ec.transition.cardwipe/0/32bpc/t1.5 0x10d83d794eaade07
++ec.transition.cardwipe/0/32bpc/t0.8 0x10d83d794eaade07
++ec.transition.cardwipe/0/32bpc/t2.2 0x10d83d794eaade07
++ec.transition.cardwipe/0/8bpc/half/t0.5 0x6ca27bf8f7b818c0
++ec.transition.cardwipe/0/8bpc/half/t1.5 0x6ca27bf8f7b818c0
++ec.transition.cardwipe/0/8bpc/half/t0.8 0x6ca27bf8f7b818c0
++ec.transition.cardwipe/0/8bpc/half/t2.2 0x6ca27bf8f7b818c0
++ec.transition.cardwipe/1/8bpc/t0.5 0x64935d6c0772313c
++ec.transition.cardwipe/1/8bpc/t1.5 0x64935d6c0772313c
++ec.transition.cardwipe/1/8bpc/t0.8 0x64935d6c0772313c
++ec.transition.cardwipe/1/8bpc/t2.2 0x64935d6c0772313c
++ec.transition.cardwipe/1/32bpc/t0.5 0xc7cf1fda2afe6d85
++ec.transition.cardwipe/1/32bpc/t1.5 0xc7cf1fda2afe6d85
++ec.transition.cardwipe/1/32bpc/t0.8 0xc7cf1fda2afe6d85
++ec.transition.cardwipe/1/32bpc/t2.2 0xc7cf1fda2afe6d85
 +ec.transition.cardwipe/2/8bpc/t0.5 0x49df15952f8bbec4
 +ec.transition.cardwipe/2/8bpc/t1.5 0xf27eccac8bcd1151
 +ec.transition.cardwipe/2/8bpc/t0.8 0x87aacb672bc022fd
-+ec.transition.cardwipe/2/8bpc/t2.2 0x76288dfc44bfb72f
++ec.transition.cardwipe/2/8bpc/t2.2 0xc0b431deffa18f79
 +ec.transition.cardwipe/2/32bpc/t0.5 0x2bd1dfec16fbe0e6
 +ec.transition.cardwipe/2/32bpc/t1.5 0x9869b01fe69ce6a0
 +ec.transition.cardwipe/2/32bpc/t0.8 0xa0a0daf4391646c1
-+ec.transition.cardwipe/2/32bpc/t2.2 0xc38ec5dc12c62ad7
++ec.transition.cardwipe/2/32bpc/t2.2 0xa2bb25687a3bdf06
 +ec.transition.cardwipe/3/8bpc/t0.5 0x1763f40b3f209023
 +ec.transition.cardwipe/3/8bpc/t1.5 0x6321af6ebef0b558
 +ec.transition.cardwipe/3/8bpc/t0.8 0x19b6764f4c1c22d7
@@ -52482,7 +53420,7 @@ index 49d87d074..def116326 100644
      run(e, "fp2_basic3d", &p, b, None, None)
  }
 diff --git a/crates/gpu/src/fx_sim.rs b/crates/gpu/src/fx_sim.rs
-index 1129914ff..ca33beed3 100644
+index 1129914ff..7146bf211 100644
 --- a/crates/gpu/src/fx_sim.rs
 +++ b/crates/gpu/src/fx_sim.rs
 @@ -17,7 +17,7 @@
@@ -52618,16 +53556,24 @@ index 1129914ff..ca33beed3 100644
          pr.f("heightMapControls/gamma").max(0.01) as f32,
          1.0 - pr.f("heightMapControls/transparency") as f32,
      ];
-@@ -404,7 +401,7 @@ pub(crate) fn piece_pass(e: &mut Enc, b: GBuf, plan: &effectcraft_effects::Piece
-             Some(c) => rec.extend([1.0, c[0], c[1], c[2]]),
-             None => rec.extend([0.0; 4]),
+@@ -400,11 +397,12 @@ pub(crate) fn piece_pass(e: &mut Enc, b: GBuf, plan: &effectcraft_effects::Piece
+         rec.extend(q.tint);
+         rec.extend(q.spec);
+         rec.push(q.alpha);
+-        match q.flat {
+-            Some(c) => rec.extend([1.0, c[0], c[1], c[2]]),
+-            None => rec.extend([0.0; 4]),
++        match (q.flat, q.edge) {
++            (Some(c), _) => rec.extend([1.0, c[0], c[1], c[2]]),
++            (None, Some(d)) => rec.extend([2.0, d[0], d[1], 0.0]),
++            (None, None) => rec.extend([0.0; 4]),
          }
 -        rec.extend([q.back as u32 as f32, q.back_mirror as f32]);
 +        rec.extend([q.back as u32 as f32, q.back_mirror as f32, q.seams as f32]);
          match &mut ch {
              Some(ch) => ch.push(e, &front, Some(q.bbox), &rec),
              None => items.push(Some(q.bbox), &rec),
-@@ -455,13 +452,14 @@ fn caustics(e: &mut Enc, ctx: &EffectCtx, b: GBuf, geo: &effectcraft_effects::Bu
+@@ -455,13 +453,14 @@ fn caustics(e: &mut Enc, ctx: &EffectCtx, b: GBuf, geo: &effectcraft_effects::Bu
      let mut p = Params::default();
      p.u[0] = [height.is_some() as u32, st.repeat, st.point as u32, st.sky_repeat];
      p.u[1] = [sky.is_some() as u32, sky.as_ref().map_or(0, |s| s.0.1), sky.as_ref().map_or(0, |s| s.1), sky.as_ref().map_or(0, |s| s.2)];
@@ -57012,7 +57958,7 @@ index 72d746809..a85b0a549 100644
      textureStore(out, p, px);
  }
 diff --git a/crates/gpu/src/shaders/fx_noise.wgsl b/crates/gpu/src/shaders/fx_noise.wgsl
-index 11253b433..6d86de4b7 100644
+index 11253b433..0881935e8 100644
 --- a/crates/gpu/src/shaders/fx_noise.wgsl
 +++ b/crates/gpu/src/shaders/fx_noise.wgsl
 @@ -135,7 +135,7 @@ fn fxn_median_out(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -57163,7 +58109,30 @@ index 11253b433..6d86de4b7 100644
      if (k != P.u[0].x) {
          return;
      }
-@@ -447,92 +474,53 @@ fn fxn_echo_fin(@builtin(global_invocation_id) gid: vec3<u32>) {
+@@ -404,13 +431,20 @@ fn fxn_echo(@builtin(global_invocation_id) gid: vec3<u32>) {
+         acc = select(vec4<f32>(0.0), vec4<f32>(FXN_MAX), op == 2u);
+     }
+     let k = P.f[0].x;
+-    let q = textureLoad(aux, p, 0) * k;
++    let f = textureLoad(aux, p, 0);
++    let q = f * k;
+     switch op {
+         case 1u: {
+             acc = max(acc, q);
+         }
++        // Minimum: the first frame as weighted; each echo then darkens by its weight as opacity,
++        // without a normalisation (time_fx.rs echo, After Effects 26.0).
+         case 2u: {
+-            acc = min(acc, q);
++            if (acc.x == FXN_MAX) {
++                acc = q;
++            } else {
++                acc += (min(acc, f) - acc) * k;
++            }
+         }
+         case 3u: {
+             acc = acc + q - acc * q;
+@@ -447,92 +481,53 @@ fn fxn_echo_fin(@builtin(global_invocation_id) gid: vec3<u32>) {
  
  // ---------------------------------------------------------------- Fractal / Turbulent Noise (noise3.rs)
  
@@ -57294,7 +58263,7 @@ index 11253b433..6d86de4b7 100644
  @compute @workgroup_size(16, 16)
  fn fxn_fractal(@builtin(global_invocation_id) gid: vec3<u32>) {
      let p = fxn_pixel(gid);
-@@ -540,20 +528,30 @@ fn fxn_fractal(@builtin(global_invocation_id) gid: vec3<u32>) {
+@@ -540,20 +535,30 @@ fn fxn_fractal(@builtin(global_invocation_id) gid: vec3<u32>) {
          return;
      }
      let kind = P.u[0].x;
@@ -57327,7 +58296,7 @@ index 11253b433..6d86de4b7 100644
              let s = data[o + 2u];
              let c = data[o + 3u];
              let u2 = u * c + v * s;
-@@ -561,42 +559,95 @@ fn fxn_fractal(@builtin(global_invocation_id) gid: vec3<u32>) {
+@@ -561,42 +566,95 @@ fn fxn_fractal(@builtin(global_invocation_id) gid: vec3<u32>) {
              u = u2;
          }
          let f = data[o + 4u];
@@ -57450,7 +58419,7 @@ index 11253b433..6d86de4b7 100644
      } else if (ov == 2u) {
          let t = val - 2.0 * floor(val / 2.0);
          val = select(t, 2.0 - t, t > 1.0);
-@@ -792,6 +843,23 @@ fn fxn_rg_texture(@builtin(global_invocation_id) gid: vec3<u32>) {
+@@ -792,6 +850,23 @@ fn fxn_rg_texture(@builtin(global_invocation_id) gid: vec3<u32>) {
      textureStore(out, p, vec4<f32>(f.xyz + (o.xyz - f.xyz) * P.f[0].x, f.w));
  }
  
@@ -58122,10 +59091,10 @@ index 00a34eb44..4f135703c 100644
 +    textureStore(out, p, o);
 +}
 diff --git a/crates/gpu/src/shaders/fx_sim.wgsl b/crates/gpu/src/shaders/fx_sim.wgsl
-index 9d1b24bd5..76ab0261c 100644
+index 9d1b24bd5..e0a802542 100644
 --- a/crates/gpu/src/shaders/fx_sim.wgsl
 +++ b/crates/gpu/src/shaders/fx_sim.wgsl
-@@ -24,6 +24,101 @@ fn fxm_none() -> FxmShade {
+@@ -24,6 +24,105 @@ fn fxm_none() -> FxmShade {
      return FxmShade(false, vec4<f32>(0.0));
  }
  
@@ -58152,6 +59121,10 @@ index 9d1b24bd5..76ab0261c 100644
 +        }
 +        case 3u: {
 +            return vec2<f32>(t * t * clamp(r - d, 0.0, 1.0), 1.0);
++        }
++        case 9u: {
++            let w = max(1.0 - abs(dx), 0.0) * max(1.0 - abs(dy), 0.0);
++            return vec2<f32>(w * (1.0 - 0.25 * w), 1.0);
 +        }
 +        case 4u: {
 +            let u = abs(dx) / r;
@@ -58227,7 +59200,7 @@ index 9d1b24bd5..76ab0261c 100644
  // sim::sprite_shade, after resolving the sprite's tint (sim::SpritePlan::resolve) against `src`.
  fn fxm_sprite(at: u32, x: f32, y: f32) -> FxmShade {
      let kind = u32(data[at]);
-@@ -45,6 +140,27 @@ fn fxm_sprite(at: u32, x: f32, y: f32) -> FxmShade {
+@@ -45,6 +144,27 @@ fn fxm_sprite(at: u32, x: f32, y: f32) -> FxmShade {
              } else {
                  c = vec4<f32>(s.xyz, s.w * c.w);
              }
@@ -58255,7 +59228,7 @@ index 9d1b24bd5..76ab0261c 100644
          } else {
              if (smp.w < 0.5) {
                  c = vec4<f32>(0.0);
-@@ -59,6 +175,14 @@ fn fxm_sprite(at: u32, x: f32, y: f32) -> FxmShade {
+@@ -59,6 +179,14 @@ fn fxm_sprite(at: u32, x: f32, y: f32) -> FxmShade {
      if (c.w <= 1e-5) {
          return fxm_none();
      }
@@ -58270,7 +59243,7 @@ index 9d1b24bd5..76ab0261c 100644
      var r = r0;
      var fade = 1.0;
      if (r0 < 0.5) {
-@@ -145,25 +269,17 @@ fn fxm_sprite(at: u32, x: f32, y: f32) -> FxmShade {
+@@ -145,25 +273,17 @@ fn fxm_sprite(at: u32, x: f32, y: f32) -> FxmShade {
              }
              cov = fxm_aa(m);
          }
@@ -58302,7 +59275,7 @@ index 9d1b24bd5..76ab0261c 100644
              cov = cv;
          }
          default: {
-@@ -200,7 +316,7 @@ fn fxm_bubble(at: u32, x: f32, y: f32) -> FxmShade {
+@@ -200,7 +320,7 @@ fn fxm_bubble(at: u32, x: f32, y: f32) -> FxmShade {
      if (cov <= 0.0) {
          return fxm_none();
      }
@@ -58311,7 +59284,7 @@ index 9d1b24bd5..76ab0261c 100644
      let nz = sqrt(max(1.0 - d2, 0.0));
      let sx = min(max(data[at + 4u] + dx * qr * k, P.f[0].x), P.f[0].z);
      let sy = min(max(data[at + 5u] + dy * qr * k, P.f[0].y), P.f[0].w);
-@@ -218,17 +334,15 @@ fn fxm_bubble(at: u32, x: f32, y: f32) -> FxmShade {
+@@ -218,17 +338,15 @@ fn fxm_bubble(at: u32, x: f32, y: f32) -> FxmShade {
              c = c * (0.5 + 0.5 * nz);
          }
          case 3u: {
@@ -58333,7 +59306,7 @@ index 9d1b24bd5..76ab0261c 100644
      return FxmShade(true, vec4<f32>(c * a, a));
  }
  
-@@ -256,30 +370,35 @@ fn fxm_piece(at: u32, x: f32, y: f32) -> FxmShade {
+@@ -256,31 +374,41 @@ fn fxm_piece(at: u32, x: f32, y: f32) -> FxmShade {
          return fxm_none();
      }
      let c0 = vec2<f32>(data[at + 10u], data[at + 11u]);
@@ -58370,17 +59343,24 @@ index 9d1b24bd5..76ab0261c 100644
      var a = 1.0;
 -    if (data[at + 33u] != 0.0) {
 -        c = vec3<f32>(data[at + 34u], data[at + 35u], data[at + 36u]);
-+    if (data[at + 37u] != 0.0) {
++    if (data[at + 37u] == 1.0) {
 +        c = vec3<f32>(data[at + 38u], data[at + 39u], data[at + 40u]);
      } else {
 -        let back = data[at + 37u] != 0.0;
 -        let mirror = u32(data[at + 38u]);
+-        if (back && mirror == 1u) {
 +        let back = data[at + 41u] != 0.0;
 +        let mirror = u32(data[at + 42u]);
-         if (back && mirror == 1u) {
++        if (data[at + 37u] == 2.0) {
++            // The side of a piece: what lies along its edge.
++            let along = u - c0.x;
++            u = c0.x + data[at + 38u] * along;
++            v = c0.y + data[at + 39u] * along;
++        } else if (back && mirror == 1u) {
              v = 2.0 * c0.y - v;
          } else if (back && mirror == 2u) {
-@@ -295,13 +414,13 @@ fn fxm_piece(at: u32, x: f32, y: f32) -> FxmShade {
+             u = 2.0 * c0.x - u;
+@@ -295,13 +423,13 @@ fn fxm_piece(at: u32, x: f32, y: f32) -> FxmShade {
          c = s.xyz;
          a = s.w;
      }
@@ -58398,7 +59378,7 @@ index 9d1b24bd5..76ab0261c 100644
      return FxmShade(true, vec4<f32>(o * a, a));
  }
  
-@@ -423,45 +542,45 @@ fn fxm_mercury(@builtin(global_invocation_id) gid: vec3<u32>) {
+@@ -423,45 +551,45 @@ fn fxm_mercury(@builtin(global_invocation_id) gid: vec3<u32>) {
      }
      let cov = clamp((f - thr * 0.8) / (thr * 0.4), 0.0, 1.0);
      let n = fxm_norm3(vec3<f32>(fv.y * 3.0, fv.z * 3.0, 1.0 / (1.0 + f)));
@@ -58441,19 +59421,21 @@ index 9d1b24bd5..76ab0261c 100644
 -        if (abs(u) < 1.0) {
 -            let env = 0.5 + 0.5 * cos_p(u * 3.1415927);
 -            v += data[i * 4u + 3u] * env * cos_p((d - r) / P.f[0].x * 6.2831855);
+-        }
+-    }
+-    return v;
 +        let o = i * 4u;
 +        let v = vec2<f32>(x - data[o], y - data[o + 1u]);
 +        let r = data[o + 2u];
 +        let d2 = dot(v, v);
 +        if (d2 >= r * r || d2 < 1e-6) {
 +            continue;
-         }
++        }
 +        let d = sqrt(d2);
 +        let u = d / r;
 +        let k = -data[o + 3u] / (r * d) * (turns * sin(u * turns) * (1.0 - u * u * u * u) + 4.0 * u * u * u * cos(u * turns));
 +        g += v * k;
-     }
--    return v;
++    }
 +    return g;
  }
  
@@ -58465,7 +59447,7 @@ index 9d1b24bd5..76ab0261c 100644
  @compute @workgroup_size(16, 16)
  fn fxm_drizzle(@builtin(global_invocation_id) gid: vec3<u32>) {
      let dims = out_dims();
-@@ -471,26 +590,27 @@ fn fxm_drizzle(@builtin(global_invocation_id) gid: vec3<u32>) {
+@@ -471,26 +599,27 @@ fn fxm_drizzle(@builtin(global_invocation_id) gid: vec3<u32>) {
      }
      let fx = f32(p.x) + 0.5;
      let fy = f32(p.y) + 0.5;
@@ -58505,7 +59487,7 @@ index 9d1b24bd5..76ab0261c 100644
  // f[1] = (buffer offset, render scale, layer width).
  @compute @workgroup_size(16, 16)
  fn fxm_wave(@builtin(global_invocation_id) gid: vec3<u32>) {
-@@ -519,7 +639,9 @@ fn fxm_wave(@builtin(global_invocation_id) gid: vec3<u32>) {
+@@ -519,7 +648,9 @@ fn fxm_wave(@builtin(global_invocation_id) gid: vec3<u32>) {
      let a = g00 + (g10 - g00) * tx;
      let c = g01 + (g11 - g01) * tx;
      let h = a + (c - a) * ty;
@@ -58516,7 +59498,7 @@ index 9d1b24bd5..76ab0261c 100644
      var al = P.f[0].w;
      if (P.u[0].z != 0u) {
          let rx = u32(clamp(round_away(lx / lw * f32(nx - 1u)), 0.0, f32(nx - 1u)));
-@@ -612,10 +734,26 @@ fn fxm_sky_repeat(x: f32, y: f32, mode: u32) -> vec4<f32> {
+@@ -612,10 +743,26 @@ fn fxm_sky_repeat(x: f32, y: f32, mode: u32) -> vec4<f32> {
  
  // Caustics (sim2::caustics; src = the blurred bottom, aux = height plane, data = sky rows).
  // u[0] = (height, repeat, point light, sky repeat); u[1] = (sky, row, width, height);
@@ -58545,7 +59527,7 @@ index 9d1b24bd5..76ab0261c 100644
  @compute @workgroup_size(16, 16)
  fn fxm_caustics(@builtin(global_invocation_id) gid: vec3<u32>) {
      let dims = out_dims();
-@@ -623,16 +761,11 @@ fn fxm_caustics(@builtin(global_invocation_id) gid: vec3<u32>) {
+@@ -623,16 +770,11 @@ fn fxm_caustics(@builtin(global_invocation_id) gid: vec3<u32>) {
      if (p.x >= dims.x || p.y >= dims.y) {
          return;
      }
@@ -58565,7 +59547,7 @@ index 9d1b24bd5..76ab0261c 100644
      let cx = P.f[1].x;
      let cy = P.f[1].y;
      let fx = f32(x) + 0.5;
-@@ -641,8 +774,8 @@ fn fxm_caustics(@builtin(global_invocation_id) gid: vec3<u32>) {
+@@ -641,8 +783,8 @@ fn fxm_caustics(@builtin(global_invocation_id) gid: vec3<u32>) {
      let sy = cy + (fy + dd.y - cy) / P.f[0].x;
      let bot = fxm_unpremul(fxm_sample_repeat(sx, sy, P.u[0].y));
      let g = fxm_grad(x, y);
@@ -58576,7 +59558,7 @@ index 9d1b24bd5..76ab0261c 100644
      let n = v / sqrt(v.x * v.x + v.y * v.y + 1.0);
      var lv = P.f[6].xyz;
      if (P.u[0].z != 0u) {
-@@ -651,27 +784,28 @@ fn fxm_caustics(@builtin(global_invocation_id) gid: vec3<u32>) {
+@@ -651,27 +793,28 @@ fn fxm_caustics(@builtin(global_invocation_id) gid: vec3<u32>) {
          lv = q / max(sqrt(q.x * q.x + q.y * q.y + q.z * q.z), 1e-12);
      }
      let li = P.f[3].w;
