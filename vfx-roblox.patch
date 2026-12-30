@@ -6600,7 +6600,7 @@ index 000000000..ee0bbb519
 +    }
 +}
 diff --git a/crates/effects/src/distort.rs b/crates/effects/src/distort.rs
-index ee906ad65..800a816d2 100644
+index ee906ad65..477155bbf 100644
 --- a/crates/effects/src/distort.rs
 +++ b/crates/effects/src/distort.rs
 @@ -6,7 +6,7 @@ use effectcraft_project::ParamUi;
@@ -6612,20 +6612,24 @@ index ee906ad65..800a816d2 100644
  use crate::{Buf, EffectCtx, EffectSpec, num, p, popup, slider};
  
  pub(crate) fn spec(id: &'static str, name: &'static str, params: Vec<crate::ParamSpec>, render: crate::RenderFn) -> EffectSpec {
-@@ -25,41 +25,77 @@ fn remap(src: &Image, repeat: bool, f: impl Fn(f64, f64) -> (f64, f64) + Sync) -
+@@ -25,41 +25,81 @@ fn remap(src: &Image, repeat: bool, f: impl Fn(f64, f64) -> (f64, f64) + Sync) -
      out
  }
  
 -/// [`remap`] with the Antialiasing (Best Quality) 2x2 supersampling pass when `high`.
 -fn remap_hq(src: &Image, repeat: bool, high: bool, f: impl Fn(f64, f64) -> (f64, f64) + Sync) -> Image {
 -    if high { crate::util::remap_q(src, repeat, true, |x, y| Some(f(x, y))) } else { remap(src, repeat, f) }
-+/// How Twirl and Ripple fade towards their radius, at `t` (distance / radius) in 0..=1: a bell
-+/// cut and stretched so it ends at 0 at the radius. Fitted on After Effects 2026 frames of a
-+/// position ramp (Twirl at Radius 5 to 100, Ripple at Wave Height 100).
++/// How Twirl and Ripple fade towards their radius, at `t` (distance / radius): a bell cut and
++/// stretched. Fitted on After Effects 2026 frames of a position ramp (Twirl at Radius 5 to 100,
++/// Ripple at Wave Height 100). It reaches 0 a little past the radius, at [`BELL_END`]; making it
++/// end exactly at the radius moved Twirl away from those frames (0.4 to 1.5 levels).
 +pub fn bell_fall(t: f64) -> f64 {
 +    (((-2.35 * t * t).exp() - 0.0915) / 0.9085).max(0.0)
  }
  
++/// Where [`bell_fall`] reaches 0, in radii: the effects reach that far, so nothing jumps.
++pub const BELL_END: f64 = 1.008_773_493_058_85;
++
  fn twirl(ctx: &EffectCtx, mut b: Buf) -> Buf {
      let ang = ctx.params.f("angle").to_radians();
      // Twirl Radius is a percentage of the layer's larger dimension: 50 reaches the edges.
@@ -6636,7 +6640,8 @@ index ee906ad65..800a816d2 100644
 +    let at = |x: f64, y: f64| {
          let (dx, dy) = (x - c.0, y - c.1);
          let d = (dx * dx + dy * dy).sqrt();
-         if d >= r {
+-        if d >= r {
++        if d >= r * BELL_END {
              return (x, y);
          }
 -        let t = 1.0 - d / r;
@@ -6649,7 +6654,7 @@ index ee906ad65..800a816d2 100644
 +    let src = b.img.clone();
 +    map_xy(&mut b.img, |x, y, px| {
 +        let (x, y) = (x as f64 + 0.5, y as f64 + 0.5);
-+        if (x - c.0).hypot(y - c.1) >= r + 1.0 {
++        if (x - c.0).hypot(y - c.1) >= r * BELL_END + 1.0 {
 +            return px;
 +        }
 +        let apart = |dx: f64, dy: f64| {
@@ -6702,7 +6707,7 @@ index ee906ad65..800a816d2 100644
          (c.0 + dx * k, c.1 + dy * k)
      });
      b
-@@ -68,39 +104,64 @@ fn spherize(ctx: &EffectCtx, mut b: Buf) -> Buf {
+@@ -68,39 +108,64 @@ fn spherize(ctx: &EffectCtx, mut b: Buf) -> Buf {
  fn bulge(ctx: &EffectCtx, mut b: Buf) -> Buf {
      let rx = (ctx.params.f("hradius") * b.scale).max(1.0);
      let ry = (ctx.params.f("vradius") * b.scale).max(1.0);
@@ -6786,7 +6791,7 @@ index ee906ad65..800a816d2 100644
      match kind {
          1 => {
              if ph < 0.5 {
-@@ -119,19 +180,31 @@ fn wave_shape(kind: u32, t: f64, seed: u32) -> f64 {
+@@ -119,19 +184,31 @@ fn wave_shape(kind: u32, t: f64, seed: u32) -> f64 {
                  -half(ph * 2.0 - 1.0)
              }
          }
@@ -6829,7 +6834,7 @@ index ee906ad65..800a816d2 100644
      }
  }
  
-@@ -160,40 +233,77 @@ fn wave_pin(pin: u32, x: f64, y: f64, rect: (f64, f64, f64, f64)) -> f64 {
+@@ -160,60 +237,107 @@ fn wave_pin(pin: u32, x: f64, y: f64, rect: (f64, f64, f64, f64)) -> f64 {
      }
  }
  
@@ -6926,8 +6931,9 @@ index ee906ad65..800a816d2 100644
      let phase = ctx.params.f("phase").to_radians() - ctx.time * ctx.params.f("speed") * std::f64::consts::TAU;
      b.img = remap(&b.img, false, |x, y| {
          let (dx, dy) = (x - c.0, y - c.1);
-@@ -201,19 +311,29 @@ fn ripple(ctx: &EffectCtx, mut b: Buf) -> Buf {
-         if d >= r || d == 0.0 {
+         let d = (dx * dx + dy * dy).sqrt();
+-        if d >= r || d == 0.0 {
++        if d >= r * BELL_END || d == 0.0 {
              return (x, y);
          }
 -        let fall = 1.0 - d / r;
@@ -6964,7 +6970,7 @@ index ee906ad65..800a816d2 100644
      let a = ctx.params.f("angle").to_radians();
      let n = (a.cos(), a.sin());
      b.img = remap(&b.img, false, |x, y| {
-@@ -244,25 +364,49 @@ fn offset(ctx: &EffectCtx, mut b: Buf) -> Buf {
+@@ -244,25 +368,49 @@ fn offset(ctx: &EffectCtx, mut b: Buf) -> Buf {
  
  fn polar(ctx: &EffectCtx, mut b: Buf) -> Buf {
      let amt = ctx.params.f("interpolation") / 100.0;
@@ -7022,7 +7028,7 @@ index ee906ad65..800a816d2 100644
      b
  }
  
-@@ -343,6 +487,32 @@ pub fn transform_grow(ms: &[Mat3], w: u32, h: u32) -> [u32; 4] {
+@@ -343,6 +491,32 @@ pub fn transform_grow(ms: &[Mat3], w: u32, h: u32) -> [u32; 4] {
      [m[0] * kx * k, m[1] * ky * k, m[2] * kx * k, m[3] * ky * k].map(|v| v.floor().clamp(0.0, SIDE) as u32)
  }
  
@@ -7055,7 +7061,7 @@ index ee906ad65..800a816d2 100644
  fn transform(ctx: &EffectCtx, mut b: Buf) -> Buf {
      let opacity = ctx.params.f("opacity") as f32 / 100.0;
      let sampling = if ctx.params.e("sampling") == 1 { effectcraft_raster::Sampling::Bicubic } else { effectcraft_raster::Sampling::Bilinear };
-@@ -362,12 +532,7 @@ fn transform(ctx: &EffectCtx, mut b: Buf) -> Buf {
+@@ -362,12 +536,7 @@ fn transform(ctx: &EffectCtx, mut b: Buf) -> Buf {
              for pr in &samples {
                  let mut one = Image::new(b.img.width, b.img.height);
                  let op = pr.f("opacity") as f32 / 100.0;
@@ -7069,7 +7075,7 @@ index ee906ad65..800a816d2 100644
                  acc.data.iter_mut().zip(&one.data).for_each(|(a, o)| (0..4).for_each(|c| a[c] += o[c]));
              }
              let count = samples.len() as f32;
-@@ -382,7 +547,7 @@ fn transform(ctx: &EffectCtx, mut b: Buf) -> Buf {
+@@ -382,7 +551,7 @@ fn transform(ctx: &EffectCtx, mut b: Buf) -> Buf {
      }
      let m = transform_matrix(ctx.params, &b);
      let mut out = Image::new(b.img.width, b.img.height);
@@ -7078,7 +7084,7 @@ index ee906ad65..800a816d2 100644
      b.img = out;
      b
  }
-@@ -402,14 +567,14 @@ fn corner_pin(ctx: &EffectCtx, mut b: Buf) -> Buf {
+@@ -402,14 +571,14 @@ fn corner_pin(ctx: &EffectCtx, mut b: Buf) -> Buf {
          }
      }
      let q = ["ul", "ur", "lr", "ll"].map(|k| {
@@ -7096,7 +7102,7 @@ index ee906ad65..800a816d2 100644
      b.img = out;
      b
  }
-@@ -467,7 +632,7 @@ pub fn specs() -> Vec<EffectSpec> {
+@@ -467,7 +636,7 @@ pub fn specs() -> Vec<EffectSpec> {
                  p("speed", "Wave Speed", num(1.0), slider(-100.0, 100.0, -5.0, 5.0, 1)),
                  p("pinning", "Pinning", Value::Enum(0), popup(&WAVE_PINNING)),
                  p("phase", "Phase", num(0.0), ParamUi::Angle),
@@ -7105,7 +7111,7 @@ index ee906ad65..800a816d2 100644
              ],
              wave_warp,
          ),
-@@ -513,8 +678,8 @@ pub fn specs() -> Vec<EffectSpec> {
+@@ -513,8 +682,8 @@ pub fn specs() -> Vec<EffectSpec> {
                  p("anchor", "Anchor Point", pt(0.5, 0.5), ParamUi::Point),
                  p("position", "Position", pt(0.5, 0.5), ParamUi::Point),
                  p("uniform", "Uniform Scale", Value::Bool(true), ParamUi::Checkbox),
@@ -7116,7 +7122,7 @@ index ee906ad65..800a816d2 100644
                  p("skew", "Skew", num(0.0), slider(-70.0, 70.0, -70.0, 70.0, 1)),
                  p("skewAxis", "Skew Axis", num(0.0), ParamUi::Angle),
                  p("rotation", "Rotation", num(0.0), ParamUi::Angle),
-@@ -561,6 +726,29 @@ mod tests {
+@@ -561,6 +730,29 @@ mod tests {
          crate::apply(s, &ctx, Buf { img: im, offset: [0.0, 0.0], scale: 1.0 })
      }
  
@@ -7146,7 +7152,22 @@ index ee906ad65..800a816d2 100644
      #[test]
      fn corner_pin_draws_outside_the_layer_rectangle() {
          // A 20×10 layer pinned to a quad that lies entirely right of and below it.
-@@ -637,6 +825,15 @@ mod tests {
+@@ -627,6 +819,14 @@ mod tests {
+     }
+     type Px4 = [f32; 4];
+ 
++    /// Twirl and Ripple fade to nothing where they stop, so no ring jumps there.
++    #[test]
++    fn bell_fall_ends_where_the_effects_stop() {
++        assert!((bell_fall(0.0) - 1.0).abs() < 1e-12);
++        assert!(bell_fall(BELL_END) < 1e-12 && bell_fall(BELL_END - 1e-4) > 0.0);
++        assert!((0..100).all(|i| bell_fall(i as f64 / 100.0) >= bell_fall((i + 1) as f64 / 100.0)));
++    }
++
+     #[test]
+     fn twirl_radius_is_a_percentage_of_the_larger_dimension() {
+         // 60×20 layer, radius 50 → 30 px: a pixel 20 px right of the centre is twirled (the old
+@@ -637,6 +837,15 @@ mod tests {
          assert_eq!(o.img.get(0, 0), im.get(0, 0));
      }
  
@@ -7162,7 +7183,7 @@ index ee906ad65..800a816d2 100644
      #[test]
      fn ripple_radius_reaches_the_edge_at_100_and_conversion_matters() {
          let im = img(40, 40);
-@@ -646,8 +843,11 @@ mod tests {
+@@ -646,8 +855,11 @@ mod tests {
          sym_set.push(("conversion", Value::Enum(1)));
          let sym = run("ec.distort.ripple", &sym_set, im.clone());
          assert!(asym.img.data.iter().zip(&sym.img.data).any(|(a, b)| differs(*a, *b)));
@@ -7176,7 +7197,7 @@ index ee906ad65..800a816d2 100644
      }
  
      #[test]
-@@ -671,7 +871,7 @@ mod tests {
+@@ -671,7 +883,7 @@ mod tests {
      fn wave_warp_shapes_stay_in_range_and_pinning_holds_the_edge() {
          for k in 0..WAVE_TYPES.len() as u32 {
              for i in 0..200 {
@@ -8633,7 +8654,7 @@ index e278093ce..adad91f4a 100644
      }
  }
 diff --git a/crates/effects/src/distort3.rs b/crates/effects/src/distort3.rs
-index ad4834bb4..afca7cd34 100644
+index ad4834bb4..661b0d0f1 100644
 --- a/crates/effects/src/distort3.rs
 +++ b/crates/effects/src/distort3.rs
 @@ -5,7 +5,6 @@
@@ -8654,7 +8675,7 @@ index ad4834bb4..afca7cd34 100644
  use crate::{Buf, EffectCtx, EffectSpec, col, num, p, popup, pt, slider};
  
  mod power_pin;
-@@ -50,171 +50,82 @@ fn centroid(pts: &[[f64; 2]]) -> [f64; 2] {
+@@ -50,171 +50,83 @@ fn centroid(pts: &[[f64; 2]]) -> [f64; 2] {
  }
  
  /// Elasticity popup (Stiff … Super Fluid) → inverse-distance weighting exponent.
@@ -8768,7 +8789,7 @@ index ad4834bb4..afca7cd34 100644
          b.img.data.fill([0.0; 4]);
          return b;
      }
-     let blob = layer_or_self(ctx, &b, "blobLayer", true, false);
+-    let blob = layer_or_self(ctx, &b, "blobLayer", true, false);
 -    let prop = src_at(ctx.params.e("property"));
 -    let raw = Plane::from_image(&blob, |px| {
 -        let (c, a) = unpremul(px);
@@ -8863,6 +8884,8 @@ index ad4834bb4..afca7cd34 100644
 -            *px = premul(out, alpha);
 -        }
 -    });
++    // Stretched over the layer when its size differs (After Effects 26.0).
++    let blob = layer_or_self(ctx, &b, "blobLayer", true, true);
 +    let h = cc_height_field(ctx, &blob, b.scale);
 +    let light = BumpLight::from(ctx, &b).using(ctx, &b, "using");
 +    let shift = ctx.layer_size[0].hypot(ctx.layer_size[1]) * BLOB_SHIFT * b.scale;
@@ -8870,7 +8893,7 @@ index ad4834bb4..afca7cd34 100644
      b
  }
  
-@@ -224,8 +135,10 @@ fn cc_power_pin(ctx: &EffectCtx, mut b: Buf) -> Buf {
+@@ -224,8 +136,10 @@ fn cc_power_pin(ctx: &EffectCtx, mut b: Buf) -> Buf {
      let (lw, lh) = (ctx.layer_size[0].max(1.0), ctx.layer_size[1].max(1.0));
      let ex = [ctx.params.f("expandTop"), ctx.params.f("expandLeft"), ctx.params.f("expandRight"), ctx.params.f("expandBottom")];
      // Source rectangle (layer space), grown by the Expand percentages.
@@ -8883,7 +8906,7 @@ index ad4834bb4..afca7cd34 100644
      let corners_layer = [ctx.params.v2("topLeft"), ctx.params.v2("topRight"), ctx.params.v2("bottomRight"), ctx.params.v2("bottomLeft")];
      let unstretch = ctx.params.b("unstretch");
      let domain = power_pin_domain([x0, y0, x1, y1], [lw, lh]);
-@@ -246,7 +159,7 @@ fn cc_power_pin(ctx: &EffectCtx, mut b: Buf) -> Buf {
+@@ -246,7 +160,7 @@ fn cc_power_pin(ctx: &EffectCtx, mut b: Buf) -> Buf {
          }
      }
      let q = corners_layer.map(|c| {
@@ -8892,7 +8915,7 @@ index ad4834bb4..afca7cd34 100644
          vec2(p.0, p.1)
      });
      let fwd = Mat3::square_to_quad(q);
-@@ -254,31 +167,30 @@ fn cc_power_pin(ctx: &EffectCtx, mut b: Buf) -> Buf {
+@@ -254,31 +168,30 @@ fn cc_power_pin(ctx: &EffectCtx, mut b: Buf) -> Buf {
      // Use the same representable source-plane coefficients that the GPU receives.
      let sheet_row = fwd.0[2].map(|v| f64::from(v as f32));
      let src = b.img.clone();
@@ -8929,7 +8952,7 @@ index ad4834bb4..afca7cd34 100644
              }
          }
          let m = inv.apply(vec2(px, py));
-@@ -307,7 +219,7 @@ fn cc_power_pin(ctx: &EffectCtx, mut b: Buf) -> Buf {
+@@ -307,7 +220,7 @@ fn cc_power_pin(ctx: &EffectCtx, mut b: Buf) -> Buf {
              v = bv + (v - bv) * persp;
          }
          if !(domain[0] - 1e-9..=domain[2] + 1e-9).contains(&u) || !(domain[1] - 1e-9..=domain[3] + 1e-9).contains(&v) {
@@ -8938,7 +8961,7 @@ index ad4834bb4..afca7cd34 100644
          }
          // A partial-perspective inverse can also blend a front-side output into a
          // back-facing source point. Pure bilinear pinning has no projective pole.
-@@ -317,97 +229,111 @@ fn cc_power_pin(ctx: &EffectCtx, mut b: Buf) -> Buf {
+@@ -317,97 +230,112 @@ fn cc_power_pin(ctx: &EffectCtx, mut b: Buf) -> Buf {
              // rounding choose opposite sheets for otherwise identical GPU uniforms.
              let tolerance = f64::from(POWER_PIN_SHEET_EPSILON) * (a.abs() + b.abs() + c.abs());
              if a + b + c <= tolerance {
@@ -9058,7 +9081,9 @@ index ad4834bb4..afca7cd34 100644
  fn cc_slant(ctx: &EffectCtx, mut b: Buf) -> Buf {
      let k = ctx.params.f("slant") / 100.0;
      let height = ctx.params.f("height") / 100.0;
-     if k == 0.0 && (height - 1.0).abs() < 1e-12 {
+-    if k == 0.0 && (height - 1.0).abs() < 1e-12 {
++    // Nothing moves, but Set Color still turns the picture into its colour.
++    if k == 0.0 && (height - 1.0).abs() < 1e-12 && !ctx.params.b("setColor") {
          return b;
      }
 -    let stretch = ctx.params.b("stretching");
@@ -9101,7 +9126,7 @@ index ad4834bb4..afca7cd34 100644
              }
          }
      }
-@@ -416,32 +342,45 @@ fn cc_slant(ctx: &EffectCtx, mut b: Buf) -> Buf {
+@@ -416,32 +344,45 @@ fn cc_slant(ctx: &EffectCtx, mut b: Buf) -> Buf {
  
  // Directional Smear
  
@@ -9165,7 +9190,7 @@ index ad4834bb4..afca7cd34 100644
          Some((x - dx * k, y - dy * k))
      });
      b
-@@ -464,6 +403,18 @@ pub fn cc_smear_pad(ctx: &EffectCtx, size: [u32; 2], offset: [f64; 2], scale: f6
+@@ -464,6 +405,18 @@ pub fn cc_smear_pad(ctx: &EffectCtx, size: [u32; 2], offset: [f64; 2], scale: f6
  
  // Split Warp / Dual Split Warp
  
@@ -9184,7 +9209,7 @@ index ad4834bb4..afca7cd34 100644
  fn split_impl(ctx: &EffectCtx, mut b: Buf, s1: f64, s2: f64) -> Buf {
      if s1 == 0.0 && s2 == 0.0 {
          return b;
-@@ -477,24 +428,18 @@ fn split_impl(ctx: &EffectCtx, mut b: Buf, s1: f64, s2: f64) -> Buf {
+@@ -477,24 +430,18 @@ fn split_impl(ctx: &EffectCtx, mut b: Buf, s1: f64, s2: f64) -> Buf {
      }
      let (ux, uy) = (dx / len, dy / len);
      let (nx, ny) = (-uy, ux);
@@ -9216,7 +9241,7 @@ index ad4834bb4..afca7cd34 100644
      });
      b
  }
-@@ -732,122 +677,198 @@ fn twirl_legacy(ctx: &EffectCtx, mut b: Buf) -> Buf {
+@@ -732,122 +679,198 @@ fn twirl_legacy(ctx: &EffectCtx, mut b: Buf) -> Buf {
  const WARP_STYLES: [&str; 15] =
      ["Arc", "Arc Lower", "Arc Upper", "Arch", "Bulge", "Shell Lower", "Shell Upper", "Flag", "Wave", "Fish", "Rise", "Fisheye", "Inflate", "Squeeze", "Twist"];
  
@@ -9509,7 +9534,7 @@ index ad4834bb4..afca7cd34 100644
  }
  
  // Detail-preserving Upscale
-@@ -967,7 +988,7 @@ pub fn specs() -> Vec<EffectSpec> {
+@@ -967,7 +990,7 @@ pub fn specs() -> Vec<EffectSpec> {
              "Organic Displacement",
              vec![
                  p("blobLayer", "Blob Layer", Value::Layer(None), ParamUi::Layer),
@@ -9518,7 +9543,7 @@ index ad4834bb4..afca7cd34 100644
                  p("softness", "Softness", num(20.0), slider(0.0, 500.0, 0.0, 50.0, 1)),
                  p("cutAway", "Cut Away", num(25.0), pct()),
                  p("using", "Using", Value::Enum(0), popup(&["Effect Light", "AE Lights"])),
-@@ -1037,7 +1058,7 @@ pub fn specs() -> Vec<EffectSpec> {
+@@ -1037,7 +1060,7 @@ pub fn specs() -> Vec<EffectSpec> {
                  p("to", "To", pt(0.65, 0.5), ParamUi::Point),
                  p("reach", "Reach", num(50.0), slider(-100.0, 100.0, -100.0, 100.0, 1)),
                  p("radius", "Radius", num(50.0), slider(0.0, 4000.0, 0.0, 400.0, 1)),
@@ -9527,7 +9552,7 @@ index ad4834bb4..afca7cd34 100644
              ],
              cc_smear,
          ),
-@@ -1108,7 +1129,7 @@ pub fn specs() -> Vec<EffectSpec> {
+@@ -1108,7 +1131,7 @@ pub fn specs() -> Vec<EffectSpec> {
              vec![
                  p("warpStyle", "Warp Style", Value::Enum(0), popup(&WARP_STYLES)),
                  p("warpAxis", "Warp Axis", Value::Enum(0), popup(&["Horizontal", "Vertical"])),
@@ -9537,7 +9562,7 @@ index ad4834bb4..afca7cd34 100644
                  p("verticalDistortion", "Vertical Distortion", num(0.0), slider(-100.0, 100.0, -100.0, 100.0, 0)),
              ],
 diff --git a/crates/effects/src/distort3/tests.rs b/crates/effects/src/distort3/tests.rs
-index 6f52febb0..7758818e4 100644
+index 6f52febb0..a193adbf4 100644
 --- a/crates/effects/src/distort3/tests.rs
 +++ b/crates/effects/src/distort3/tests.rs
 @@ -47,7 +47,7 @@ fn identity_at_neutral_settings() {
@@ -9703,7 +9728,7 @@ index 6f52febb0..7758818e4 100644
                  }
                  assert!(u64::from(o.img.width) * u64::from(o.img.height) <= 16_777_216, "{at}");
                  for p in &o.img.data {
-@@ -439,7 +417,7 @@ fn split_opens_a_gap() {
+@@ -439,13 +417,23 @@ fn split_opens_a_gap() {
  #[test]
  fn slant_shears_from_floor() {
      let im = img(20, 20);
@@ -9712,7 +9737,23 @@ index 6f52febb0..7758818e4 100644
      let pad = o.offset[0] as i64;
      // Bottom row stays put; the top row shifts right by ~10 px.
      assert!((o.img.get(pad + 5, pad + 19)[0] - im.get(5, 19)[0]).abs() < 0.05);
-@@ -541,11 +519,11 @@ fn power_pin_partial_pole_keeps_visible_pixels_in_a_compact_ordinary_buffer() {
+     assert!((o.img.get(pad + 15, pad)[0] - im.get(5, 0)[0]).abs() < 0.08);
+ }
+ 
++/// Set Color recolours the picture also when nothing slants (Slant 0, Height 100).
++#[test]
++fn slant_set_color_without_a_slant() {
++    let im = crate::util::gen_image(8, 8, |_, _| [1.0; 4]);
++    let red = Value::Color([1.0, 0.0, 0.0, 1.0]);
++    let o = run("ec.distort.ccslant", &[("setColor", Value::Bool(true)), ("color", red)], im, &[]);
++    let p = o.img.get(o.offset[0] as i64 + 4, o.offset[1] as i64 + 4);
++    assert!(p[0] > 0.99 && p[1] < 0.01 && p[3] > 0.99, "{p:?}");
++}
++
+ #[test]
+ fn reshape_moves_source_to_destination() {
+     // A bright square at the source mask; reshape to a shifted destination mask.
+@@ -541,11 +529,11 @@ fn power_pin_partial_pole_keeps_visible_pixels_in_a_compact_ordinary_buffer() {
          ([[16.0, 2.5], [48.0, 2.5], [64.0, 6.5], [0.0, 6.5]], "expandBottom"),
      ] {
          for scale in [1.0, 0.5] {
@@ -9726,7 +9767,7 @@ index 6f52febb0..7758818e4 100644
              for y in 0..reference.img.height {
                  for x in 0..reference.img.width {
                      let point = (i64::from(x) - reference.offset[0] as i64, i64::from(y) - reference.offset[1] as i64);
-@@ -561,7 +539,7 @@ fn power_pin_partial_pole_keeps_visible_pixels_in_a_compact_ordinary_buffer() {
+@@ -561,7 +549,7 @@ fn power_pin_partial_pole_keeps_visible_pixels_in_a_compact_ordinary_buffer() {
              }
          }
      }
@@ -9735,7 +9776,7 @@ index 6f52febb0..7758818e4 100644
      assert_eq!(out.img.height - out.offset[1] as u32, 40, "the existing bottom already covers the visible result");
      assert_eq!(pin_pixel(&out, 32, -5), [0.0; 4]);
      assert!(pin_pixel(&out, 32, -1)[3] > 0.99, "front-facing expansion remains visible");
-@@ -572,8 +550,8 @@ fn power_pin_partial_pole_keeps_visible_pixels_in_a_compact_ordinary_buffer() {
+@@ -572,8 +560,8 @@ fn power_pin_partial_pole_keeps_visible_pixels_in_a_compact_ordinary_buffer() {
  #[test]
  fn power_pin_partial_bounds_stay_compact_on_approach_to_the_pole() {
      let q = [[0.0, 2.5], [64.0, 2.5], [48.0, 6.5], [16.0, 6.5]];
@@ -9746,7 +9787,7 @@ index 6f52febb0..7758818e4 100644
          assert!(power_pin_pad(q, uv, 0.4, [64, 40]) < 64, "expansion {expansion}");
          let out = partial_pin(q, 1.0, false, 0, &[("expandTop", expansion)], 40.0);
          assert!(u64::from(out.img.width) * u64::from(out.img.height) < 20_000);
-@@ -584,7 +562,7 @@ fn power_pin_partial_bounds_stay_compact_on_approach_to_the_pole() {
+@@ -584,7 +572,7 @@ fn power_pin_partial_bounds_stay_compact_on_approach_to_the_pole() {
  #[test]
  fn power_pin_unextended_domains_keep_the_legacy_partial_mapping() {
      let q = [[0.0, 2.5], [64.0, 2.5], [48.0, 6.5], [16.0, 6.5]];
@@ -9755,7 +9796,7 @@ index 6f52febb0..7758818e4 100644
      for &expansions in cases {
          let out = partial_pin(q, 1.0, false, 0, expansions, 60.0);
          assert!(pin_pixel(&out, 32, 18)[3] > 0.99, "the legacy blended source lies inside the layer: {expansions:?}");
-@@ -592,16 +570,9 @@ fn power_pin_unextended_domains_keep_the_legacy_partial_mapping() {
+@@ -592,16 +580,9 @@ fn power_pin_unextended_domains_keep_the_legacy_partial_mapping() {
  }
  
  #[test]
@@ -12470,7 +12511,7 @@ index 59784cff4..3d96e1d29 100644
      });
      b
 diff --git a/crates/effects/src/generate3/fractal.rs b/crates/effects/src/generate3/fractal.rs
-index bf6238a12..2ab33fabd 100644
+index bf6238a12..d4186939b 100644
 --- a/crates/effects/src/generate3/fractal.rs
 +++ b/crates/effects/src/generate3/fractal.rs
 @@ -11,37 +11,58 @@ struct FracSet {
@@ -12574,7 +12615,7 @@ index bf6238a12..2ab33fabd 100644
      let cyc_off = pr.f("fractalColor/cycleOffset") / 360.0;
      let edge = pr.b("fractalColor/edgeHighlight");
      let every = pr.e("highQualitySettings/samplingMethod") == 1;
-@@ -82,32 +103,38 @@ pub(super) fn fractal(ctx: &EffectCtx, mut b: Buf) -> Buf {
+@@ -82,32 +103,39 @@ pub(super) fn fractal(ctx: &EffectCtx, mut b: Buf) -> Buf {
          5 => (set(true, true, false), None),
          _ => (set(false, false, false), None),
      };
@@ -12589,8 +12630,9 @@ index bf6238a12..2ab33fabd 100644
 +        // with the picture a fifth of a pixel off the layer's middle (After Effects 26.0 frames at -2, 0, 3, 5
 +        // and 10).
 +        let span = 3.0154 * 1.35456f64.powf(-mag);
-+        let mut u = (lx - 0.21 - lw * 0.5) / lh * span + center.0;
-+        let mut v = (ly - 0.21 - lh * 0.5) / lh * span + center.1;
++        // The view spans the layer's shorter side (After Effects 26.0 on 900×300 and 300×420 layers).
++        let mut u = (lx - 0.21 - lw * 0.5) / lw.min(lh) * span + center.0;
++        let mut v = (ly - 0.21 - lh * 0.5) / lw.min(lh) * span + center.1;
          if s.inverse {
              let d = (u * u + v * v).max(1e-12);
              u = u / d + post.0;
@@ -12622,7 +12664,7 @@ index bf6238a12..2ab33fabd 100644
          // Solid Color: only the inside of the set is drawn (Transparency flips the sides).
          if palette == 3 {
              let (r, g, bl) = hsl_to_rgb(hue, 1.0, 0.5);
-@@ -116,27 +143,34 @@ pub(super) fn fractal(ctx: &EffectCtx, mut b: Buf) -> Buf {
+@@ -116,27 +144,34 @@ pub(super) fn fractal(ctx: &EffectCtx, mut b: Buf) -> Buf {
          let Some(n) = n else {
              return if transparent_inside { [0.0; 4] } else { [0.0, 0.0, 0.0, 1.0] };
          };
@@ -12670,7 +12712,7 @@ index bf6238a12..2ab33fabd 100644
      first.par_chunks_mut(w.max(1)).enumerate().for_each(|(y, row)| {
          for (x, v) in row.iter_mut().enumerate() {
              *v = eval((x as f64 + 0.5 - off_x) * inv, (y as f64 + 0.5 - off_y) * inv);
-@@ -146,23 +180,13 @@ pub(super) fn fractal(ctx: &EffectCtx, mut b: Buf) -> Buf {
+@@ -146,23 +181,13 @@ pub(super) fn fractal(ctx: &EffectCtx, mut b: Buf) -> Buf {
      b.img.rows_mut().for_each(|(y, row)| {
          for (x, px) in row.iter_mut().enumerate() {
              let here = first[y * w + x];
@@ -12701,7 +12743,7 @@ index bf6238a12..2ab33fabd 100644
              let c = if needs_ss {
                  let mut acc = [0.0f32; 4];
                  for sy in 0..factor {
-@@ -180,7 +204,10 @@ pub(super) fn fractal(ctx: &EffectCtx, mut b: Buf) -> Buf {
+@@ -180,7 +205,10 @@ pub(super) fn fractal(ctx: &EffectCtx, mut b: Buf) -> Buf {
                  let n = (factor * factor) as f32;
                  [acc[0] / n, acc[1] / n, acc[2] / n, acc[3] / n]
              } else {
@@ -13304,10 +13346,30 @@ index c273091a3..81e21aa37 100644
                  p("displayOptions", "Display Options", Value::Enum(1), display()),
                  check("compositeOnOriginal", "Composite On Original", false),
 diff --git a/crates/effects/src/generate3/tests.rs b/crates/effects/src/generate3/tests.rs
-index a270e6c43..45f6e4155 100644
+index a270e6c43..55d0152c4 100644
 --- a/crates/effects/src/generate3/tests.rs
 +++ b/crates/effects/src/generate3/tests.rs
-@@ -127,9 +127,9 @@ fn scribble_edge_types() {
+@@ -68,6 +68,19 @@ fn audio_spectrum_linear_frequency_and_linear_amplitude() {
+     assert_eq!(silent_zone, 0.0, "silent end has zero height, not boosted by dB scale");
+ }
+ 
++/// After Effects 26.0 fits the view to the layer's shorter side: a tall layer shows the square
++/// layer's picture in its middle, with more of the plane above and below.
++#[test]
++fn fractal_view_spans_the_shorter_side() {
++    let square = run("ec.generate.fractal", &[], Image::new(60, 60));
++    let tall = run("ec.generate.fractal", &[], Image::new(60, 100));
++    let same = (0..60).flat_map(|y| (0..60).map(move |x| (x, y))).filter(|&(x, y)| {
++        let (a, b) = (square.img.get(x, y), tall.img.get(x, y + 20));
++        (0..4).all(|c| (a[c] - b[c]).abs() < 1e-4)
++    });
++    assert!(same.count() > 3500);
++}
++
+ #[test]
+ fn fractal_deterministic_and_has_inside_set() {
+     let img = Image::new(64, 48);
+@@ -127,9 +140,9 @@ fn scribble_edge_types() {
      let masks = square_mask();
      let env = EffectEnv { masks: &masks, ..Default::default() };
      let img = Image::new(64, 64);
@@ -13319,7 +13381,7 @@ index a270e6c43..45f6e4155 100644
      assert!(alpha_sum(&o.img, 8, 8, 16, 56) > 5.0);
  }
  
-@@ -159,9 +159,9 @@ fn vegas_traces_contours() {
+@@ -159,9 +172,9 @@ fn vegas_traces_contours() {
          }
      }
      let a =
@@ -13331,7 +13393,7 @@ index a270e6c43..45f6e4155 100644
      assert_eq!(a.img.data, b.img.data);
      assert!(alpha_sum(&a.img, 14, 14, 50, 50) > 50.0, "edges drawn");
      assert!(alpha_sum(&a.img, 26, 26, 38, 38) < 0.5, "interior untouched");
-@@ -193,7 +193,9 @@ fn write_on_is_repeatable_and_glue_gun_draws_at_brush() {
+@@ -193,7 +206,9 @@ fn write_on_is_repeatable_and_glue_gun_draws_at_brush() {
      let g = run("ec.generate.ccgluegun", &[], src.clone());
      assert_eq!(g.img.data, run("ec.generate.ccgluegun", &[], src.clone()).img.data);
      assert_ne!(g.img.get(16, 16), src.get(16, 16));
@@ -13342,7 +13404,7 @@ index a270e6c43..45f6e4155 100644
  }
  
  /// #2980: Brush Size of Write-on and Stroke goes up to 200 px as in After Effects (read back from
-@@ -203,8 +205,9 @@ fn write_on_is_repeatable_and_glue_gun_draws_at_brush() {
+@@ -203,8 +218,9 @@ fn write_on_is_repeatable_and_glue_gun_draws_at_brush() {
  fn brush_size_sets_the_radius() {
      let set = [("brushSize", num(120.0)), ("brushHardness", num(100.0)), ("brushPosition", Value::Vec2([128.0, 128.0]))];
      let wide = run("ec.generate.writeon", &set, Image::new(256, 256));
@@ -13354,7 +13416,7 @@ index a270e6c43..45f6e4155 100644
  }
  
  /// #536: an animated Brush Position draws a stroke that stays (Stroke Length 0), expires
-@@ -288,7 +291,9 @@ fn paint_bucket_fills_enclosed_region_only() {
+@@ -288,7 +304,9 @@ fn paint_bucket_fills_enclosed_region_only() {
      let inside = out.img.get(16, 16);
      assert!(inside[0] > 0.99 && inside[1] < 0.01, "{inside:?}");
      assert_eq!(out.img.get(2, 2), [1.0, 1.0, 1.0, 1.0], "outside untouched");
@@ -13365,7 +13427,7 @@ index a270e6c43..45f6e4155 100644
      assert_eq!(out.img.data, run("ec.generate.paintbucket", &[], img).img.data);
  }
  
-@@ -406,15 +411,19 @@ fn scribble_caps_and_start_end_apply_to() {
+@@ -406,15 +424,19 @@ fn scribble_caps_and_start_end_apply_to() {
      assert_ne!(all.img.data, each.img.data);
  }
  
@@ -13393,7 +13455,7 @@ index a270e6c43..45f6e4155 100644
  }
  
  #[test]
-@@ -436,7 +445,7 @@ fn vegas_long_segment_follows_curved_mask() {
+@@ -436,7 +458,7 @@ fn vegas_long_segment_follows_curved_mask() {
          ("segmentDistribution", Value::Enum(1)),
          ("blendMode", Value::Enum(0)),
          ("hardness", num(1.0)),
@@ -14598,7 +14660,7 @@ index b12699369..695c8ed4e 100644
                  time: 0.0,
                  layer_size: [40.0, 30.0],
 diff --git a/crates/effects/src/lib.rs b/crates/effects/src/lib.rs
-index a454b9507..1a6829881 100644
+index a454b9507..627e13cb9 100644
 --- a/crates/effects/src/lib.rs
 +++ b/crates/effects/src/lib.rs
 @@ -15,14 +15,18 @@ mod blur3;
@@ -14722,7 +14784,7 @@ index a454b9507..1a6829881 100644
 -pub use transition::{GridWipe, max_corner_dist, place_layer};
 +pub use obsolete::BASIC_3D_LIGHT;
 +pub use textfx::{GlyphOutline, set_glyph_outlines, BoltPlan, TextLook, TextPass, BOLT_CORE, BOLT_FULL, BOLT_REACH, bolt_plan, glyph_strokes, text_coverage, text_passes};
-+pub use transition::{GridWipe, SCALE_WIPE_RING, light_wipe_reach, max_corner_dist, place_layer};
++pub use transition::{GridWipe, SCALE_WIPE_RING, light_wipe_edge, light_wipe_reach, max_corner_dist, place_layer};
 +pub use transition2::{GLASS_WIPE_GLOSS, GLASS_WIPE_RELIEF, LineSweep, glass_wipe_light, twister_half, twister_middle, warpomatic_setup};
  pub use vr::eyes as vr_eyes;
  // effectcraft-gpu fx_noise.
@@ -16289,7 +16351,7 @@ index 57872f7be..1fc88e6e9 100644
          assert!(p[0] > 0.05 && p[1] < 1e-4 && p[2] < 1e-4, "{p:?}");
      }
 diff --git a/crates/effects/src/noise.rs b/crates/effects/src/noise.rs
-index fe95c6e74..75281e50a 100644
+index fe95c6e74..4fb22974c 100644
 --- a/crates/effects/src/noise.rs
 +++ b/crates/effects/src/noise.rs
 @@ -61,6 +61,8 @@ pub struct GrainLook {
@@ -16388,6 +16450,35 @@ index fe95c6e74..75281e50a 100644
      for c in ch.iter_mut().take(3) {
          let diff = c.zip_map(&y, |v, l| v - l);
          let smooth = gauss_plane(&diff, sigma, sigma);
+@@ -788,7 +811,9 @@ fn noise_alpha(ctx: &EffectCtx, mut b: Buf) -> Buf {
+                         0.0
+                     }
+                 }
+-                2 => a * (1.0 + (2.0 * n - 1.0) * k),
++                // Scale: the noise takes alpha away in proportion to it; at Amount 100 half the
++                // pixels go clear and the rest spread evenly (After Effects 26.0, mean 0.25).
++                2 => a * (1.0 + 2.0 * k * (n - 1.0)),
+                 _ => a + (2.0 * n - 1.0) * k * 4.0 * a * (1.0 - a),
+             };
+             let na = match ov {
+@@ -1057,6 +1082,17 @@ mod tests {
+         }
+     }
+ 
++    /// After Effects 26.0: Noise Alpha's Scale at Amount 100 on an opaque layer clears about
++    /// half the pixels and spreads the rest evenly, a mean alpha of 0.25.
++    #[test]
++    fn noise_alpha_scale_takes_alpha_away() {
++        let out = run("ec.noise.noisealpha", &[("amount", num(100.0)), ("originalAlpha", Value::Enum(2)), ("overflow", Value::Enum(0))], gray(64, 64, 1.0), 0.0);
++        let a: Vec<f32> = out.img.data.iter().map(|p| p[3]).collect();
++        let mean = a.iter().sum::<f32>() / a.len() as f32;
++        let clear = a.iter().filter(|v| **v <= 1e-6).count() as f32 / a.len() as f32;
++        assert!((mean - 0.25).abs() < 0.03 && (clear - 0.5).abs() < 0.06, "{mean} {clear}");
++    }
++
+     #[test]
+     fn noise_hls_changes_and_animates() {
+         let mut img = Image::new(8, 8);
 diff --git a/crates/effects/src/noise3.rs b/crates/effects/src/noise3.rs
 index df0f166df..789f37fe7 100644
 --- a/crates/effects/src/noise3.rs
@@ -18586,10 +18677,10 @@ index 94dbb9a16..b6e0b3117 100644
          let z_roll = run("ec.perspective.cccylinder", &img, &[("rotationZ", num(90.0))]).img;
          // A quarter turn moves the side wall from vertical to horizontal.
 diff --git a/crates/effects/src/perspective2.rs b/crates/effects/src/perspective2.rs
-index 8303a4c56..90890505f 100644
+index 8303a4c56..d9388e2ae 100644
 --- a/crates/effects/src/perspective2.rs
 +++ b/crates/effects/src/perspective2.rs
-@@ -4,10 +4,10 @@
+@@ -4,14 +4,14 @@
  
  use std::f64::consts::PI;
  
@@ -18602,7 +18693,12 @@ index 8303a4c56..90890505f 100644
  use rayon::prelude::*;
  
  use crate::perspective::spec;
-@@ -118,8 +118,27 @@ fn shift(img: &Image, dx: f64, dy: f64) -> Image {
+-use crate::util::{Plane, fit_layer, gauss_plane, premul, unpremul};
++use crate::util::{Plane, gauss_plane, premul, unpremul};
+ use crate::{Buf, EffectCtx, EffectSpec, LayerPixels, num, p, popup, slider};
+ 
+ /// Environment direction (x right, y down, z towards the viewer) → normalised map coordinates.
+@@ -118,13 +118,33 @@ fn shift(img: &Image, dx: f64, dy: f64) -> Image {
      crate::util::gen_image(img.width, img.height, |x, y| img.sample_bilinear(x as f64 + 0.5 - dx, y as f64 + 0.5 - dy))
  }
  
@@ -18632,7 +18728,14 @@ index 8303a4c56..90890505f 100644
  }
  
  fn glasses_3d(ctx: &EffectCtx, mut b: Buf) -> Buf {
-@@ -135,10 +154,12 @@ fn glasses_3d(ctx: &EffectCtx, mut b: Buf) -> Buf {
+     let get = |id: &str| match ctx.layer_param(id, true) {
+-        Some(o) => fit_layer(ctx, &b, &o, false),
++        // A view of another size keeps its top left corner at the layer's (After Effects 26.0).
++        Some(o) => crate::util::fit_layer_corner(ctx, &b, &o),
+         None => b.img.clone(),
+     };
+     let (mut l, mut r) = (get("leftView"), get("rightView"));
+@@ -135,10 +155,12 @@ fn glasses_3d(ctx: &EffectCtx, mut b: Buf) -> Buf {
      let unit = if pct { ctx.layer_size[0] / 100.0 } else { 1.0 } * b.scale;
      let conv = ctx.params.f("sceneConvergence") * unit;
      let va = ctx.params.f("verticalAlignment") * unit;
@@ -18648,7 +18751,7 @@ index 8303a4c56..90890505f 100644
      let (w, h) = (b.img.width as f64, b.img.height as f64);
      b.img.rows_mut().for_each(|(y, row)| {
          for (x, px) in row.iter_mut().enumerate() {
-@@ -171,16 +192,7 @@ fn glasses_3d(ctx: &EffectCtx, mut b: Buf) -> Buf {
+@@ -171,16 +193,7 @@ fn glasses_3d(ctx: &EffectCtx, mut b: Buf) -> Buf {
                      let (lc, la) = unpremul(lp);
                      let (rc, ra) = unpremul(rp);
                      let a = la.max(ra);
@@ -18666,7 +18769,28 @@ index 8303a4c56..90890505f 100644
                  }
              };
          }
-@@ -264,10 +276,11 @@ mod tests {
+@@ -261,13 +274,32 @@ mod tests {
+         }
+     }
+ 
++    /// After Effects 26.0: a view smaller than the layer keeps its top left corner at the layer's.
++    #[test]
++    fn glasses_view_of_another_size_sits_in_the_corner() {
++        struct Small;
++        impl EffectHost for Small {
++            fn layer(&self, _: u64, _: bool) -> Option<LayerPixels> {
++                Some(LayerPixels { buf: Buf { img: Image::filled(10, 6, [0.0, 1.0, 0.0, 1.0]), offset: [0.0; 2], scale: 1.0 }, size: [10.0, 6.0] })
++            }
++            fn audio(&self, _: u64, _: f64, _: usize, _: u32) -> Option<Vec<f32>> {
++                None
++            }
++        }
++        let im = Image::filled(32, 24, [1.0, 0.0, 0.0, 1.0]);
++        let env = EffectEnv { host: Some(&Small), ..EffectEnv::default() };
++        let o = run_fx("ec.perspective.3dglasses", &[("view3d", Value::Enum(8)), ("rightView", Value::Layer(Some(2)))], im, 0.0, env);
++        assert!(o.img.get(2, 2)[1] > 0.5 && o.img.get(25, 20)[1] < 0.1, "{:?} {:?}", o.img.get(2, 2), o.img.get(25, 20));
++    }
++
      #[test]
      fn glasses_anaglyph_and_pairs() {
          let im = img();
@@ -32061,7 +32185,7 @@ index 3c4ea4d87..0babf35df 100644
      }
  }
 diff --git a/crates/effects/src/stylize3.rs b/crates/effects/src/stylize3.rs
-index db3005e47..31c46462d 100644
+index db3005e47..5c5548f42 100644
 --- a/crates/effects/src/stylize3.rs
 +++ b/crates/effects/src/stylize3.rs
 @@ -5,7 +5,6 @@
@@ -32219,7 +32343,7 @@ index db3005e47..31c46462d 100644
              }
          }
      });
-@@ -183,37 +157,41 @@ fn burn_film(ctx: &EffectCtx, mut b: Buf) -> Buf {
+@@ -183,37 +157,42 @@ fn burn_film(ctx: &EffectCtx, mut b: Buf) -> Buf {
  
  // bump-map surfaces (Glass, Plastic)
  
@@ -32235,7 +32359,8 @@ index db3005e47..31c46462d 100644
 +/// Height field (0..1) from the bump-map layer (or the layer itself), blurred by Softness.
  fn height_field(ctx: &EffectCtx, b: &Buf) -> Plane {
 -    let src = layer_or_self(ctx, b, bump_layer_id(ctx), true, false);
-+    cc_height_field(ctx, &layer_or_self(ctx, b, bump_layer_id(ctx), true, false), b.scale)
++    // A bump layer of another size is stretched over this one, as After Effects 26.0 does.
++    cc_height_field(ctx, &layer_or_self(ctx, b, bump_layer_id(ctx), true, true), b.scale)
 +}
 +
 +/// The Property of `src` (one of [`BUMP_PROPS`]) as a height field, softened.
@@ -32271,7 +32396,7 @@ index db3005e47..31c46462d 100644
  pub struct BumpLight {
      pub intensity: f32,
      pub color: [f32; 3],
-@@ -221,6 +199,7 @@ pub struct BumpLight {
+@@ -221,6 +200,7 @@ pub struct BumpLight {
      pub pos: (f64, f64),
      /// Distant light direction (towards the light).
      pub dir: [f32; 3],
@@ -32279,7 +32404,7 @@ index db3005e47..31c46462d 100644
      pub height: f32,
      pub ambient: f32,
      pub diffuse: f32,
-@@ -229,32 +208,71 @@ pub struct BumpLight {
+@@ -229,32 +209,71 @@ pub struct BumpLight {
      pub metal: f32,
  }
  
@@ -32367,7 +32492,7 @@ index db3005e47..31c46462d 100644
              let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-6);
              [v[0] / l, v[1] / l, v[2] / l]
          } else {
-@@ -262,115 +280,228 @@ impl BumpLight {
+@@ -262,115 +281,228 @@ impl BumpLight {
          }
      }
  
@@ -32667,7 +32792,7 @@ index db3005e47..31c46462d 100644
          }
      });
      b
-@@ -378,9 +509,8 @@ fn plastic(ctx: &EffectCtx, mut b: Buf) -> Buf {
+@@ -378,9 +510,8 @@ fn plastic(ctx: &EffectCtx, mut b: Buf) -> Buf {
  
  // Hexagonal Tiles
  
@@ -32679,7 +32804,7 @@ index db3005e47..31c46462d 100644
      let q = (3f64.sqrt() / 3.0 * x - y / 3.0) / r;
      let rr = (2.0 / 3.0 * y) / r;
      // Cube rounding.
-@@ -393,9 +523,7 @@ fn hex_cell(x: f64, y: f64, r: f64) -> ((f64, f64), (i64, i64)) {
+@@ -393,9 +524,7 @@ fn hex_cell(x: f64, y: f64, r: f64) -> ((f64, f64), (i64, i64)) {
      } else if dy <= dz {
          rz = -rx - ry;
      }
@@ -32690,7 +32815,7 @@ index db3005e47..31c46462d 100644
  }
  
  /// Stable f64 hex-cell selection and source geometry for CPU and GPU renders.
-@@ -414,7 +542,9 @@ pub struct HexTile {
+@@ -414,7 +543,9 @@ pub struct HexTile {
  impl HexTile {
      /// No image pixels are read; only buffer geometry and parameters are used.
      pub fn new(ctx: &EffectCtx, b: &Buf) -> Self {
@@ -32701,7 +32826,7 @@ index db3005e47..31c46462d 100644
          let c = b.to_px(ctx.params.v2("center"));
          let rot = ctx.params.f("rotate").to_radians();
          let (sn, cs) = rot.sin_cos();
-@@ -425,26 +555,33 @@ impl HexTile {
+@@ -425,26 +556,33 @@ impl HexTile {
          let g = if ctx.params.b("lockCenterTile") { b.to_px([ctx.layer_size[0] * 0.5, ctx.layer_size[1] * 0.5]) } else { c };
          Self { r, c, g, sn, cs, smear, mode }
      }
@@ -32748,7 +32873,7 @@ index db3005e47..31c46462d 100644
      }
  }
  fn hextile(ctx: &EffectCtx, mut b: Buf) -> Buf {
-@@ -452,8 +589,8 @@ fn hextile(ctx: &EffectCtx, mut b: Buf) -> Buf {
+@@ -452,8 +590,8 @@ fn hextile(ctx: &EffectCtx, mut b: Buf) -> Buf {
      let src = b.img.clone();
      b.img.rows_mut().for_each(|(y, row)| {
          for (x, px) in row.iter_mut().enumerate() {
@@ -32759,7 +32884,7 @@ index db3005e47..31c46462d 100644
          }
      });
      b
-@@ -461,57 +598,54 @@ fn hextile(ctx: &EffectCtx, mut b: Buf) -> Buf {
+@@ -461,57 +599,54 @@ fn hextile(ctx: &EffectCtx, mut b: Buf) -> Buf {
  
  // Palette Map
  
@@ -32848,7 +32973,7 @@ index db3005e47..31c46462d 100644
  // specs
  
  fn light_params() -> Vec<crate::ParamSpec> {
-@@ -539,8 +673,8 @@ fn shading_params(ambient: f64, diffuse: f64, specular: f64, roughness: f64, met
+@@ -539,8 +674,8 @@ fn shading_params(ambient: f64, diffuse: f64, specular: f64, roughness: f64, met
  pub fn specs() -> Vec<EffectSpec> {
      let mut glass_p = vec![
          p("bumpMap", "Bump Map", Value::Layer(None), ParamUi::Layer),
@@ -32859,7 +32984,7 @@ index db3005e47..31c46462d 100644
          p("height", "Height", num(50.0), slider(-100.0, 100.0, -100.0, 100.0, 1)),
          p("displacement", "Displacement", num(100.0), slider(-500.0, 500.0, -200.0, 200.0, 1)),
      ];
-@@ -565,9 +699,9 @@ pub fn specs() -> Vec<EffectSpec> {
+@@ -565,9 +700,9 @@ pub fn specs() -> Vec<EffectSpec> {
              "Block Reveal",
              vec![
                  p("completion", "Completion", num(0.0), pct()),
@@ -32871,7 +32996,7 @@ index db3005e47..31c46462d 100644
                  p("startCleared", "Start Cleared", Value::Bool(true), ParamUi::Checkbox),
                  p("bilinear", "Bilinear", Value::Bool(false), ParamUi::Checkbox),
              ],
-@@ -588,7 +722,7 @@ pub fn specs() -> Vec<EffectSpec> {
+@@ -588,7 +723,7 @@ pub fn specs() -> Vec<EffectSpec> {
              "ec.stylize.cchextile",
              "Hexagonal Tiles",
              vec![
@@ -32880,7 +33005,7 @@ index db3005e47..31c46462d 100644
                  p("radius", "Radius", num(50.0), slider(1.0, 4000.0, 2.0, 500.0, 1)),
                  p("center", "Center", pt(0.5, 0.5), ParamUi::Point),
                  p("lockCenterTile", "Lock Center Tile", Value::Bool(false), ParamUi::Checkbox),
-@@ -602,12 +736,12 @@ pub fn specs() -> Vec<EffectSpec> {
+@@ -602,12 +737,12 @@ pub fn specs() -> Vec<EffectSpec> {
              "Palette Map",
              vec![
                  p("flowLayer", "Flow Layer", Value::Layer(None), ParamUi::Layer),
@@ -32895,7 +33020,7 @@ index db3005e47..31c46462d 100644
              ],
              smoothie,
          ),
-@@ -674,7 +808,7 @@ mod tests {
+@@ -674,7 +809,7 @@ mod tests {
          let o = run("ec.stylize.ccblockload", &[("completion", num(0.0))], img.clone());
          assert!(o.img.data.iter().all(|p| p[3] == 0.0));
          // Midway: blocky (fewer distinct colours than the source).
@@ -32904,7 +33029,7 @@ index db3005e47..31c46462d 100644
          let mut cols: Vec<u32> = o.img.data.iter().map(|p| (p[0] * 1000.0) as u32).collect();
          cols.sort();
          cols.dedup();
-@@ -690,10 +824,16 @@ mod tests {
+@@ -690,10 +825,16 @@ mod tests {
      }
  
      #[test]
@@ -32923,7 +33048,7 @@ index db3005e47..31c46462d 100644
          let o = run("ec.stylize.ccglass", &[], img.clone());
          assert!(max_diff(&o.img, &img) > 0.01);
      }
-@@ -719,7 +859,8 @@ mod tests {
+@@ -719,7 +860,8 @@ mod tests {
      #[test]
      fn plastic_shades_bumps() {
          let img = bumpy(40, 32);
@@ -33499,7 +33624,7 @@ index 3dcd38406..390e147f3 100644
      }
  
 diff --git a/crates/effects/src/transition.rs b/crates/effects/src/transition.rs
-index c4fb58d01..ccc6524e9 100644
+index c4fb58d01..6db6100e8 100644
 --- a/crates/effects/src/transition.rs
 +++ b/crates/effects/src/transition.rs
 @@ -3,14 +3,14 @@
@@ -33531,7 +33656,13 @@ index c4fb58d01..ccc6524e9 100644
      let step = std::f64::consts::TAU / m as f64;
      let verts: Vec<(f64, f64)> = (0..m)
          .map(|i| {
-@@ -203,6 +205,8 @@ pub(crate) fn card_wipe_plan(ctx: &EffectCtx, b: &Buf) -> Option<PiecePlan> {
+@@ -199,10 +201,14 @@ pub(crate) fn card_wipe_plan(ctx: &EffectCtx, b: &Buf) -> Option<PiecePlan> {
+     .any(|id| f(id) != 0.0);
+     if done <= 0.0
+         && !jitter_on
++        // Cards scaled down leave gaps even before they flip.
++        && pr.get("cardScale").is_none_or(|v| v.as_f64() == 1.0)
+         && pr.e("cameraSystem") == 0
          && f("cameraPosition/xRotation") == 0.0
          && f("cameraPosition/yRotation") == 0.0
          && f("cameraPosition/zRotation") == 0.0
@@ -33540,7 +33671,7 @@ index c4fb58d01..ccc6524e9 100644
      {
          // Nothing has moved: the layer as is (exactly).
          let xy = pr.get("cameraPosition/xyPosition").map(|v| v.as_vec2());
-@@ -224,6 +228,8 @@ pub(crate) fn card_wipe_plan(ctx: &EffectCtx, b: &Buf) -> Option<PiecePlan> {
+@@ -224,6 +230,8 @@ pub(crate) fn card_wipe_plan(ctx: &EffectCtx, b: &Buf) -> Option<PiecePlan> {
      let (cw, ch) = (w / cols as f64, h / rows as f64);
      let nx = |i: i64| if cols > 1 { i as f64 / (cols - 1) as f64 } else { 0.0 };
      let ny = |j: i64| if rows > 1 { j as f64 / (rows - 1) as f64 } else { 0.0 };
@@ -33549,7 +33680,29 @@ index c4fb58d01..ccc6524e9 100644
      // Flip Order "Gradient": cards flip first where the gradient layer (default: this layer) is dark.
      let grad = (order == 8).then(|| match ctx.layer_param("gradientLayer", false) {
          Some(o) => place_layer(ctx, b, &o, 2),
-@@ -260,10 +266,10 @@ pub(crate) fn card_wipe_plan(ctx: &EffectCtx, b: &Buf) -> Option<PiecePlan> {
+@@ -240,10 +248,18 @@ pub(crate) fn card_wipe_plan(ctx: &EffectCtx, b: &Buf) -> Option<PiecePlan> {
+     let eye = cam.eye();
+     let light = crate::card3d::Lighting::from(ctx, b);
+     let t = ctx.time;
++    // Jitter as After Effects 26.0 draws it: a new value for each card at every whole step of
++    // time × speed, eased in between. A value is the difference of two random numbers, so it
++    // lies in -1..1 and gathers near 0 (measured: ±half a card in X and Y, ±Amount degrees).
+     let jit = |i: i64, j: i64, k: u32, speed: f64| -> f64 {
+-        let ph = hash1(i as u32, j as u32, seed ^ k) as f64 * std::f64::consts::TAU;
+-        let rate = 0.5 + hash1(i as u32, j as u32, seed ^ (k + 101)) as f64;
+-        (t * speed * rate * std::f64::consts::TAU + ph).sin()
++        let x = t * speed;
++        let n = x.floor();
++        let knot = |q: f64| {
++            let q = (q as i64 as u32).wrapping_mul(0x9E37_79B9);
++            f64::from(hash1(i as u32, j as u32, seed ^ k ^ q)) - f64::from(hash1(i as u32, j as u32, seed ^ (k + 101) ^ q))
++        };
++        let (a, b, f) = (knot(n), knot(n + 1.0), x - n);
++        a + (b - a) * f * f * (3.0 - 2.0 * f)
+     };
+     let (jx, jy, jz, js) =
+         (f("positionJitter/xJitterAmount"), f("positionJitter/yJitterAmount"), f("positionJitter/zJitterAmount"), f("positionJitter/jitterSpeed"));
+@@ -260,10 +276,10 @@ pub(crate) fn card_wipe_plan(ctx: &EffectCtx, b: &Buf) -> Option<PiecePlan> {
                  1 => 1.0 - nx(i),
                  2 => ny(j),
                  3 => 1.0 - ny(j),
@@ -33564,7 +33717,7 @@ index c4fb58d01..ccc6524e9 100644
                  8 => {
                      let g = grad.as_ref().map(|g| g.get_clamped(ccx as i64, ccy as i64)).unwrap_or([0.0; 4]);
                      let (c, _) = unpremul(g);
-@@ -286,7 +292,9 @@ pub(crate) fn card_wipe_plan(ctx: &EffectCtx, b: &Buf) -> Option<PiecePlan> {
+@@ -286,7 +302,9 @@ pub(crate) fn card_wipe_plan(ctx: &EffectCtx, b: &Buf) -> Option<PiecePlan> {
                  _ => 1.0,
              };
              let a = p * std::f64::consts::PI * sign;
@@ -33575,11 +33728,14 @@ index c4fb58d01..ccc6524e9 100644
              let jr = crate::card3d::rot_ordered(
                  (rjx * jit(i, j, 11, rjs)).to_radians(),
                  (rjy * jit(i, j, 12, rjys)).to_radians(),
-@@ -295,12 +303,11 @@ pub(crate) fn card_wipe_plan(ctx: &EffectCtx, b: &Buf) -> Option<PiecePlan> {
+@@ -294,13 +312,13 @@ pub(crate) fn card_wipe_plan(ctx: &EffectCtx, b: &Buf) -> Option<PiecePlan> {
+                 0,
              );
              let r = crate::card3d::mat_mul(&jr, &flip);
-             let pos = [ccx + jx * jit(i, j, 21, js) * cw, ccy + jy * jit(i, j, 22, jys) * ch, jz * jit(i, j, 23, jzs) * cw.max(ch)];
+-            let pos = [ccx + jx * jit(i, j, 21, js) * cw, ccy + jy * jit(i, j, 22, jys) * ch, jz * jit(i, j, 23, jzs) * cw.max(ch)];
 -            // Card Scale: each card is scaled about its centre (gaps below 1, cropped above 1).
++            // Cards move by whole pixels in X and Y; Z Jitter 1 reaches a tenth of the layer's width.
++            let pos = [ccx + (jx * jit(i, j, 21, js) * cw * 0.5).round(), ccy + (jy * jit(i, j, 22, jys) * ch * 0.5).round(), jz * jit(i, j, 23, jzs) * w * 0.1];
 +            // Card Scale: each card is scaled about its centre with its picture (gaps below 1, cropped above 1).
              let (sw, sh) = ((cw * 0.5 * card_scale.min(1.0)) as f32, (ch * 0.5 * card_scale.min(1.0)) as f32);
              let (cx, cy) = (ccx as f32, ccy as f32);
@@ -33590,7 +33746,7 @@ index c4fb58d01..ccc6524e9 100644
              let rs: crate::card3d::M3 = std::array::from_fn(|q| [r[q][0] * k, r[q][1] * k, r[q][2]]);
              let poly = poly.map(|v| [cx + (v[0] - cx) / k as f32, cy + (v[1] - cy) / k as f32]);
              let mut pc = Piece::new(&poly, [cx, cy], &rs, pos, cam)?;
-@@ -313,6 +320,7 @@ pub(crate) fn card_wipe_plan(ctx: &EffectCtx, b: &Buf) -> Option<PiecePlan> {
+@@ -313,6 +331,7 @@ pub(crate) fn card_wipe_plan(ctx: &EffectCtx, b: &Buf) -> Option<PiecePlan> {
          })
          .collect();
      sort_far_first(&mut pieces);
@@ -33598,7 +33754,7 @@ index c4fb58d01..ccc6524e9 100644
      Some(PiecePlan { pieces, front: PieceTex::Layer, back })
  }
  
-@@ -323,68 +331,69 @@ pub struct GridWipe {
+@@ -323,68 +342,69 @@ pub struct GridWipe {
      s: f64,
      co: f64,
      cs: f64,
@@ -33708,7 +33864,7 @@ index c4fb58d01..ccc6524e9 100644
      }
  }
  
-@@ -401,33 +410,40 @@ fn grid_wipe(ctx: &EffectCtx, mut b: Buf) -> Buf {
+@@ -401,33 +421,40 @@ fn grid_wipe(ctx: &EffectCtx, mut b: Buf) -> Buf {
      b
  }
  
@@ -33757,16 +33913,16 @@ index c4fb58d01..ccc6524e9 100644
 -            Some((c.0 + dx / r * rs, c.1 + dy / r * rs))
 +        if near <= 1e-9 || (reverse && r >= far) || (!reverse && r <= near) {
 +            return if near <= 1e-9 && !reverse { Some((x, y)) } else { None };
-+        }
+         }
 +        if (reverse && r <= near) || (!reverse && r >= far) {
 +            return Some((x, y));
-         }
++        }
 +        let rs = if reverse { r - far * scale_wipe_pull((r - near) / (far - near), true) } else { r - near * scale_wipe_pull((far - r) / (far - near), false) };
 +        Some((c.0 + dx / r * rs, c.1 + dy / r * rs))
      });
      b
  }
-@@ -440,24 +456,35 @@ fn scale_wipe(ctx: &EffectCtx, mut b: Buf) -> Buf {
+@@ -440,24 +467,50 @@ fn scale_wipe(ctx: &EffectCtx, mut b: Buf) -> Buf {
      let c = b.to_px(ctx.params.v2("center"));
      let a = ctx.params.f("direction").to_radians();
      let dir = (a.sin(), -a.cos());
@@ -33789,10 +33945,25 @@ index c4fb58d01..ccc6524e9 100644
  
 +/// How far CC Light Wipe opens at Completion 100, and how it measures the distance from its centre:
 +/// Doors part up and down at Direction 0 and go to the layer's end; Round and Square open to its
-+/// corner. Shared with the GPU kernel.
++/// corner, the farthest one from the centre wherever it is. Shared with the GPU kernel.
 +pub fn light_wipe_reach(ctx: &EffectCtx, shape: u32, (s, co): (f64, f64), scale: f64) -> f64 {
 +    let [w, h] = ctx.layer_size;
-+    (if shape == 0 { (w * s).abs() + (h * co).abs() } else { w.hypot(h) }) * 0.5 * scale
++    let c = ctx.params.get("center").map_or([w * 0.5, h * 0.5], Value::as_vec2);
++    let far = [[0.0, 0.0], [w, 0.0], [0.0, h], [w, h]].into_iter().map(|p| {
++        let (dx, dy) = (p[0] - c[0], p[1] - c[1]);
++        if shape == 0 { (-dx * s + dy * co).abs() } else { dx.hypot(dy) }
++    });
++    far.fold(0.0, f64::max) * scale
++}
++
++/// CC Light Wipe's edge at `done`: at Completion 100 (not reversed) far past everything, so the
++/// pixel and a half over which the edge lets the picture go is gone too. Shared with the GPU kernel.
++pub fn light_wipe_edge(done: f64, reverse: bool, reach: f64) -> f64 {
++    match (reverse, done >= 1.0) {
++        (true, _) => (1.0 - done) * reach,
++        (false, true) => 1e30,
++        (false, false) => done * reach,
++    }
 +}
 +
  fn light_wipe(ctx: &EffectCtx, mut b: Buf) -> Buf {
@@ -33805,7 +33976,7 @@ index c4fb58d01..ccc6524e9 100644
      let intensity = ctx.params.f("intensity") as f32 / 100.0;
      let shape = ctx.params.e("shape");
      let a = ctx.params.f("direction").to_radians();
-@@ -468,31 +495,45 @@ fn light_wipe(ctx: &EffectCtx, mut b: Buf) -> Buf {
+@@ -468,31 +521,45 @@ fn light_wipe(ctx: &EffectCtx, mut b: Buf) -> Buf {
      let metric = move |dx: f64, dy: f64| {
          let (qx, qy) = (dx * co + dy * s, -dx * s + dy * co);
          match shape {
@@ -33816,9 +33987,10 @@ index c4fb58d01..ccc6524e9 100644
          }
      };
 -    let maxd = max_corner_dist((b.img.width, b.img.height), c, metric);
-+    let maxd = light_wipe_reach(ctx, shape, (s, co), b.scale);
-     let edge = if reverse { (1.0 - done) * maxd } else { done * maxd };
+-    let edge = if reverse { (1.0 - done) * maxd } else { done * maxd };
 -    let band = (maxd * 0.06).max(2.0);
++    let maxd = light_wipe_reach(ctx, shape, (s, co), b.scale);
++    let edge = light_wipe_edge(done, reverse, maxd);
      let ramp = (done * 20.0).min(1.0) as f32 * ((1.0 - done) * 20.0).min(1.0) as f32;
 +    let src = if from_source { b.img.clone() } else { effectcraft_raster::Image::new(0, 0) };
      b.img.rows_mut().for_each(|(y, row)| {
@@ -33862,7 +34034,23 @@ index c4fb58d01..ccc6524e9 100644
              }
          }
      });
-@@ -605,7 +646,7 @@ pub fn specs() -> Vec<EffectSpec> {
+@@ -584,13 +651,13 @@ pub fn specs() -> Vec<EffectSpec> {
+             .chain(crate::card3d::material_params(0.75))
+             .chain([
+                 p("positionJitter/xJitterAmount", "X Jitter Amount", num(0.0), slider(0.0, 100.0, 0.0, 5.0, 2)),
+-                p("positionJitter/jitterSpeed", "Jitter Speed", num(1.0), slider(0.0, 100.0, 0.0, 10.0, 2)),
++                p("positionJitter/jitterSpeed", "X Jitter Speed", num(1.0), slider(0.0, 100.0, 0.0, 10.0, 2)),
+                 p("positionJitter/yJitterAmount", "Y Jitter Amount", num(0.0), slider(0.0, 100.0, 0.0, 5.0, 2)),
+                 p("positionJitter/yJitterSpeed", "Y Jitter Speed", num(1.0), slider(0.0, 100.0, 0.0, 10.0, 2)),
+                 p("positionJitter/zJitterAmount", "Z Jitter Amount", num(0.0), slider(0.0, 100.0, 0.0, 5.0, 2)),
+                 p("positionJitter/zJitterSpeed", "Z Jitter Speed", num(1.0), slider(0.0, 100.0, 0.0, 10.0, 2)),
+                 p("rotationJitter/xRotJitterAmount", "X Rot Jitter Amount", num(0.0), slider(0.0, 360.0, 0.0, 90.0, 1)),
+-                p("rotationJitter/rotJitterSpeed", "Rot Jitter Speed", num(1.0), slider(0.0, 100.0, 0.0, 10.0, 2)),
++                p("rotationJitter/rotJitterSpeed", "X Rot Jitter Speed", num(1.0), slider(0.0, 100.0, 0.0, 10.0, 2)),
+                 p("rotationJitter/yRotJitterAmount", "Y Rot Jitter Amount", num(0.0), slider(0.0, 360.0, 0.0, 90.0, 1)),
+                 p("rotationJitter/yRotJitterSpeed", "Y Rot Jitter Speed", num(1.0), slider(0.0, 100.0, 0.0, 10.0, 2)),
+                 p("rotationJitter/zRotJitterAmount", "Z Rot Jitter Amount", num(0.0), slider(0.0, 360.0, 0.0, 90.0, 1)),
+@@ -605,7 +672,7 @@ pub fn specs() -> Vec<EffectSpec> {
              vec![
                  cc_done(),
                  p("center", "Center", pt(0.5, 0.5), ParamUi::Point),
@@ -33871,7 +34059,7 @@ index c4fb58d01..ccc6524e9 100644
                  p("border", "Border", num(0.0), slider(0.0, 100.0, 0.0, 20.0, 1)),
                  p("tiles", "Tiles", num(10.0), slider(1.0, 500.0, 1.0, 50.0, 1)),
                  p("shape", "Shape", Value::Enum(1), popup(&["Doors", "Radial", "Rectangular"])),
-@@ -625,7 +666,7 @@ pub fn specs() -> Vec<EffectSpec> {
+@@ -625,7 +692,7 @@ pub fn specs() -> Vec<EffectSpec> {
              vec![
                  p("stretch", "Stretch", num(0.0), slider(0.0, 1000.0, 0.0, 50.0, 2)),
                  p("center", "Center", pt(0.5, 0.5), ParamUi::Point),
@@ -33880,7 +34068,7 @@ index c4fb58d01..ccc6524e9 100644
              ],
              scale_wipe,
          ),
-@@ -779,7 +820,7 @@ mod tests {
+@@ -779,7 +846,7 @@ mod tests {
      fn scale_wipe_smears_past_the_center_line() {
          let img = ramp(40, 4);
          assert_eq!(run("ec.transition.ccscalewipe", &img, &[]), img);
@@ -33889,7 +34077,7 @@ index c4fb58d01..ccc6524e9 100644
          // direction 90° → to the right of centre, everything samples (almost) the centre column.
          assert_eq!(out.get(10, 1), img.get(10, 1));
          let centre = img.get(20, 1)[0];
-@@ -868,7 +909,8 @@ mod tests {
+@@ -868,7 +935,8 @@ mod tests {
          let img = Image::filled(100, 100, [1.0, 1.0, 1.0, 1.0]);
          let out = run("ec.transition.ccgridwipe", &img, &[("completion", num(30.0))]);
          assert_eq!(out.get(50, 50)[3], 0.0, "centre tiles are gone first");
@@ -33899,8 +34087,54 @@ index c4fb58d01..ccc6524e9 100644
      }
  
      fn run_t(img: &Image, set: &[(&str, Value)], time: f64, host: Option<&dyn crate::EffectHost>) -> Image {
+@@ -883,6 +951,45 @@ mod tests {
+         (s.render)(&ctx, Buf { img: img.clone(), offset: [0.0, 0.0], scale: 1.0 }).img
+     }
+ 
++    /// CC Light Wipe clears the whole layer at Completion 100 even with its centre in a corner.
++    #[test]
++    fn light_wipe_reaches_the_far_corner_from_any_centre() {
++        let img = Image::filled(80, 40, [1.0, 1.0, 1.0, 1.0]);
++        for shape in 0..3 {
++            let out = run("ec.transition.cclightwipe", &img, &[("completion", num(100.0)), ("shape", Value::Enum(shape)), ("center", Value::Vec2([4.0, 4.0]))]);
++            assert!(out.get(78, 38)[3] < 0.05, "shape {shape}: {:?}", out.get(78, 38));
++        }
++        // Centred Doors leave no edge row behind.
++        let out = run("ec.transition.cclightwipe", &img, &[("completion", num(100.0)), ("shape", Value::Enum(0))]);
++        assert!(out.data.iter().all(|p| p[3] < 1e-6), "{:?}", out.get(40, 0));
++    }
++
++    /// Card Scale shows before any card flips: at 0 % the cards already have gaps between them.
++    #[test]
++    fn card_wipe_scale_shows_at_zero_completion() {
++        let img = Image::filled(80, 40, [1.0, 0.0, 0.0, 1.0]);
++        let out = run_t(&img, &[("completion", num(0.0)), ("rows", num(1.0)), ("columns", num(4.0)), ("cardScale", num(0.5))], 0.0, None);
++        assert!(out.get(0, 20)[3] < 0.01 && out.get(10, 20)[3] > 0.99, "{:?} {:?}", out.get(0, 20), out.get(10, 20));
++    }
++
++    /// After Effects 26.0: X Jitter moves each card by whole pixels, at most half a card, most of
++    /// them little (the difference of two random numbers).
++    #[test]
++    fn card_wipe_jitter_moves_cards_by_whole_pixels() {
++        let mut img = Image::new(320, 80);
++        for (i, p) in img.data.iter_mut().enumerate() {
++            *p = [(i % 320) as f32 / 320.0, 0.0, 0.0, 1.0];
++        }
++        let set = [("completion", num(0.0)), ("rows", num(1.0)), ("columns", num(8.0)), ("positionJitter/xJitterAmount", num(1.0)), ("positionJitter/jitterSpeed", num(0.0))];
++        let out = run_t(&img, &set, 0.0, None);
++        for c in 0..8 {
++            // The card's centre row, read back to where it came from.
++            let x = c * 40 + 20;
++            let shift = (0..320).filter(|&q| out.get(q, 40)[3] > 0.99).map(|q| (q as f32 - out.get(q, 40)[0] * 320.0, q)).min_by(|a, b| (a.1 as i64 - x as i64).abs().cmp(&(b.1 as i64 - x as i64).abs())).map(|v| v.0).unwrap();
++            assert!((shift - shift.round()).abs() < 0.05 && shift.abs() <= 20.5, "card {c}: {shift}");
++        }
++    }
++
+     #[test]
+     fn card_wipe_back_layer_direction_jitter_and_camera() {
+         struct Green;
 diff --git a/crates/effects/src/transition2.rs b/crates/effects/src/transition2.rs
-index c46400151..c31a6ba05 100644
+index c46400151..0eb20909e 100644
 --- a/crates/effects/src/transition2.rs
 +++ b/crates/effects/src/transition2.rs
 @@ -22,10 +22,15 @@ fn completion(ctx: &EffectCtx) -> f32 {
@@ -33932,7 +34166,7 @@ index c46400151..c31a6ba05 100644
              _ => rgb_to_hsl(c[0], c[1], c[2]).1 * a,
          }
      })
-@@ -51,42 +57,55 @@ fn wipe_t(g: f32, c: f32, w: f32) -> f32 {
+@@ -51,42 +57,56 @@ fn wipe_t(g: f32, c: f32, w: f32) -> f32 {
      1.0 - smoothstep(edge - w, edge + w, g)
  }
  
@@ -33962,12 +34196,14 @@ index c46400151..c31a6ba05 100644
      if c <= 0.0 {
          return b;
      }
-     let gimg = layer_or_self(ctx, &b, "gradientLayer", true, false);
+-    let gimg = layer_or_self(ctx, &b, "gradientLayer", true, false);
 -    let mut g = prop_plane(&gimg, 4);
 -    let soft = (ctx.params.f("softness") / 100.0) as f32;
 -    let sm = ctx.params.f("softness") * b.scale * 0.2;
 -    if sm > 0.05 {
 -        g = gauss_plane(&g, sm, sm);
++    // Stretched over the layer when its size differs (After Effects 26.0).
++    let gimg = layer_or_self(ctx, &b, "gradientLayer", true, true);
 +    let mut g = Plane::from_image(&gimg, |p| {
 +        let (v, _) = unpremul(p);
 +        if (v[0] + v[1] + v[2]) / 3.0 >= 1.0 - c { 1.0 } else { 0.0 }
@@ -34009,7 +34245,17 @@ index c46400151..c31a6ba05 100644
          }
      });
      b
-@@ -130,89 +149,102 @@ fn jaws(ctx: &EffectCtx, mut b: Buf) -> Buf {
+@@ -122,7 +142,8 @@ fn image_wipe(ctx: &EffectCtx, mut b: Buf) -> Buf {
+ // Serrated Wipe
+ 
+ fn jaws(ctx: &EffectCtx, mut b: Buf) -> Buf {
+-    let c = completion(ctx) as f64;
++    // Completion as the GPU kernel reads it (not through f32 first).
++    let c = (ctx.params.f("completion") / 100.0).clamp(0.0, 1.0);
+     if c <= 0.0 {
+         return b;
+     }
+@@ -130,89 +151,104 @@ fn jaws(ctx: &EffectCtx, mut b: Buf) -> Buf {
      let (cx, cy) = b.to_px(ctx.params.v2("center"));
      let ang = ctx.params.f("direction").to_radians();
      let (sn, cs) = ang.sin_cos();
@@ -34026,20 +34272,27 @@ index c46400151..c31a6ba05 100644
      let vmax = [(0.0, 0.0), (bw, 0.0), (0.0, bh), (bw, bh)].iter().map(|&(x, y)| (-(x - cx) * sn + (y - cy) * cs).abs()).fold(0.0, f64::max);
 -    let d = c * (vmax + 2.0 * amp + 2.0);
 +    let d = c * (vmax + amp + 1.0);
++    // The cut is a hard edge, so it is decided in f32 from the same rounded values as the GPU
++    // kernel (ftr_jaws), step for step: both then cut the same pixels.
++    let (cx, cy, sn, cs) = (cx as f32, cy as f32, sn as f32, cs as f32);
++    let (width, amp, d) = (width as f32, amp as f32, d as f32);
 +    // The teeth are cut at the pixels' corners.
-+    let half = 0.5 * s;
++    let half = (0.5 * s) as f32;
      // Tooth profile in [-amp, amp] along the cut.
-     let profile = move |u: f64| -> f64 {
-         let ph = (u / width).rem_euclid(1.0);
+-    let profile = move |u: f64| -> f64 {
+-        let ph = (u / width).rem_euclid(1.0);
++    let profile = move |u: f32| -> f32 {
++        let q = u / width;
++        let ph = q - q.floor();
          match shape {
              0 => amp * (1.0 - 4.0 * (ph - 0.5).abs()),
-             1 => {
+-            1 => {
 -                // RoboJaw: square teeth with sloped flanks.
 -                let t = (1.0 - 4.0 * (ph - 0.5).abs()) * 2.0;
-+                // RoboJaw: square teeth with sloped flanks, a sixth of the period each.
-+                let t = (1.0 - 4.0 * (ph - 0.5).abs()) * 3.0;
-                 amp * t.clamp(-1.0, 1.0)
-             }
+-                amp * t.clamp(-1.0, 1.0)
+-            }
++            // RoboJaw: square teeth with sloped flanks, a sixth of the period each.
++            1 => amp * ((1.0 - 4.0 * (ph - 0.5).abs()) * 3.0).clamp(-1.0, 1.0),
              2 => {
 -                if ph < 0.5 {
 +                if ph > 0.0 && ph <= 0.5 {
@@ -34049,14 +34302,14 @@ index c46400151..c31a6ba05 100644
                  }
              }
 -            _ => amp * (ph * std::f64::consts::TAU).sin(),
-+            _ => amp * (ph * std::f64::consts::TAU).cos(),
++            _ => amp * (ph * std::f32::consts::TAU).cos(),
          }
      };
 -    let src = b.img.clone();
      b.img.rows_mut().for_each(|(y, row)| {
          for (x, px) in row.iter_mut().enumerate() {
 -            let (dx, dy) = (x as f64 + 0.5 - cx, y as f64 + 0.5 - cy);
-+            let (dx, dy) = (x as f64 + 0.5 - half - cx, y as f64 + 0.5 - half - cy);
++            let (dx, dy) = (x as f32 + 0.5 - half - cx, y as f32 + 0.5 - half - cy);
              // u along the cut, v across it.
              let (u, v) = (dx * cs + dy * sn, -dx * sn + dy * cs);
 -            let f = profile(u);
@@ -34161,7 +34414,7 @@ index c46400151..c31a6ba05 100644
                  *px = [0.0; 4];
              }
          }
-@@ -222,44 +254,68 @@ fn line_sweep(ctx: &EffectCtx, mut b: Buf) -> Buf {
+@@ -222,44 +258,68 @@ fn line_sweep(ctx: &EffectCtx, mut b: Buf) -> Buf {
  
  // Twist Wipe
  
@@ -34253,7 +34506,7 @@ index c46400151..c31a6ba05 100644
                  o = [o[0] * l, o[1] * l, o[2] * l, o[3]];
              }
              *px = o;
-@@ -270,59 +326,65 @@ fn twister(ctx: &EffectCtx, mut b: Buf) -> Buf {
+@@ -270,59 +330,65 @@ fn twister(ctx: &EffectCtx, mut b: Buf) -> Buf {
  
  // Warp Dissolve
  
@@ -34360,7 +34613,7 @@ index c46400151..c31a6ba05 100644
          }
      });
      b
-@@ -400,8 +462,8 @@ pub fn specs() -> Vec<EffectSpec> {
+@@ -400,8 +466,8 @@ pub fn specs() -> Vec<EffectSpec> {
              vec![
                  done(),
                  p("layerToReveal", "Layer to Reveal", Value::Layer(None), ParamUi::Layer),
@@ -34371,7 +34624,7 @@ index c46400151..c31a6ba05 100644
                  p("smoothness", "Smoothness", num(10.0), slider(0.0, 200.0, 0.0, 100.0, 1)),
                  p("warpAmount", "Warp Amount", num(50.0), slider(-1000.0, 1000.0, -200.0, 200.0, 1)),
                  p("warpDirection", "Warp Direction", Value::Enum(0), popup(&["Joint", "Opposing", "Twisting"])),
-@@ -482,7 +544,10 @@ mod tests {
+@@ -482,7 +548,10 @@ mod tests {
              assert_eq!(a.img.data, b.img.data, "{id}");
              let opaque = a.img.data.iter().filter(|p| p[3] > 0.99).count();
              let clear = a.img.data.iter().filter(|p| p[3] < 0.01).count();
@@ -34383,7 +34636,7 @@ index c46400151..c31a6ba05 100644
                  assert!(opaque > 0 && clear > 0, "{id}: {opaque} {clear}");
              }
              assert_ne!(a.img.data, img.data, "{id}");
-@@ -494,26 +559,29 @@ mod tests {
+@@ -494,26 +563,29 @@ mod tests {
          let img = ramp(40, 32);
          let o = run(
              "ec.transition.cctwister",
@@ -34421,7 +34674,7 @@ index c46400151..c31a6ba05 100644
  
      #[test]
 diff --git a/crates/effects/src/util.rs b/crates/effects/src/util.rs
-index 94d40e9dd..a797b9134 100644
+index 94d40e9dd..02313ac9d 100644
 --- a/crates/effects/src/util.rs
 +++ b/crates/effects/src/util.rs
 @@ -2,7 +2,7 @@
@@ -34680,7 +34933,7 @@ index 94d40e9dd..a797b9134 100644
              c
          } else if let Some(f) = &fill {
              unpremul(f.data[i]).0
-@@ -463,6 +644,60 @@ pub fn remap(src: &Image, clamp: bool, f: impl Fn(f64, f64) -> Option<(f64, f64)
+@@ -463,6 +644,63 @@ pub fn remap(src: &Image, clamp: bool, f: impl Fn(f64, f64) -> Option<(f64, f64)
      out
  }
  
@@ -34689,8 +34942,11 @@ index 94d40e9dd..a797b9134 100644
 +    let (hw, hh) = (size.0.clamp(1e-3, 32.0) * 0.5, size.1.clamp(1e-3, 32.0) * 0.5);
 +    let (x0, x1, y0, y1) = (at.0 - hw, at.0 + hw, at.1 - hh, at.1 + hh);
 +    let (mut acc, mut sum) = ([0.0f32; 4], 0.0f32);
++    // Weights as shares of the footprint, so the sum stays within the values (no overflow on huge
++    // HDR values whose mean is finite).
++    let area = (x1 - x0) * (y1 - y0);
 +    for j in y0.floor() as i64..y1.ceil() as i64 {
-+        let ky = y1.min(j as f64 + 1.0) - y0.max(j as f64);
++        let ky = (y1.min(j as f64 + 1.0) - y0.max(j as f64)) / area;
 +        for i in x0.floor() as i64..x1.ceil() as i64 {
 +            let k = (ky * (x1.min(i as f64 + 1.0) - x0.max(i as f64))) as f32;
 +            let p = if clamp { img.get_clamped(i, j) } else { img.get(i, j) };
@@ -34741,6 +34997,39 @@ index 94d40e9dd..a797b9134 100644
  /// [`remap`] with an optional Best Quality antialiasing pass: when `high`, every output pixel
  /// averages a 2x2 grid of sub-pixel samples (premultiplied), which smooths the jagged edges of
  /// steep warps. A pixel the warp leaves in place at its centre (a pinned edge, or outside the
+@@ -580,6 +818,17 @@ pub fn fit_layer(ctx: &crate::EffectCtx, b: &crate::Buf, other: &crate::LayerPix
+     })
+ }
+ 
++/// Resample another layer into `b`'s pixel grid at its own size, its top left corner on this
++/// layer's: what an effect sees when it reads a layer parameter as After Effects hands it over.
++pub fn fit_layer_corner(_ctx: &crate::EffectCtx, b: &crate::Buf, other: &crate::LayerPixels) -> Image {
++    let inv = 1.0 / b.scale.max(1e-9);
++    gen_image(b.img.width, b.img.height, |x, y| {
++        let px = (x as f64 + 0.5 - b.offset[0]) * inv;
++        let py = (y as f64 + 0.5 - b.offset[1]) * inv;
++        other.buf.img.sample_bilinear(px * other.buf.scale + other.buf.offset[0], py * other.buf.scale + other.buf.offset[1])
++    })
++}
++
+ /// Resample a buffer into another buffer's pixel grid without stretching its layer space.
+ /// Used to composite the pre-effect image after earlier effects expand or shift the bounds.
+ pub fn fit_buffer(source: &crate::Buf, width: u32, height: u32, offset: [f64; 2], scale: f64) -> Image {
+@@ -1052,6 +1301,14 @@ pub(crate) fn s<'a>(params: &'a Params, id: &str) -> &'a str {
+ mod tests {
+     use super::*;
+ 
++    /// A wide footprint over huge HDR values gives their mean, not infinity.
++    #[test]
++    fn area_sample_keeps_huge_values_finite() {
++        let img = Image::filled(8, 8, [1e38, 1e38, 1e38, 1.0]);
++        let p = area_sample(&img, true, (4.0, 4.0), (3.0, 3.0));
++        assert!(p.iter().all(|v| v.is_finite()) && (p[0] / 1e38 - 1.0).abs() < 1e-5, "{p:?}");
++    }
++
+     #[test]
+     fn sim_cache_is_seek_consistent() {
+         static C: SimCache<u64> = SimCache::new(2);
 diff --git a/crates/effects/src/utility.rs b/crates/effects/src/utility.rs
 index 48c1eb518..b6f486025 100644
 --- a/crates/effects/src/utility.rs
@@ -35839,7 +36128,7 @@ index af7338884..1380cc22e 100644
  ec.noise.curlnoise/0/8bpc/t1.5 0xce5b0d9a6bbe529c
  ec.noise.curlnoise/0/8bpc/t0.8 0xce5b0d9a6bbe529c
 diff --git a/crates/effects/tests/it/golden/sim.linux-x86_64.txt b/crates/effects/tests/it/golden/sim.linux-x86_64.txt
-index 43c8f7cc1..514cb11a5 100644
+index 43c8f7cc1..548824944 100644
 --- a/crates/effects/tests/it/golden/sim.linux-x86_64.txt
 +++ b/crates/effects/tests/it/golden/sim.linux-x86_64.txt
 @@ -1,406 +1,406 @@
@@ -36637,22 +36926,22 @@ index 43c8f7cc1..514cb11a5 100644
 +ec.transition.cardwipe/1/32bpc/t1.5 0xc7cf1fda2afe6d85
 +ec.transition.cardwipe/1/32bpc/t0.8 0xc7cf1fda2afe6d85
 +ec.transition.cardwipe/1/32bpc/t2.2 0xc7cf1fda2afe6d85
-+ec.transition.cardwipe/2/8bpc/t0.5 0x49df15952f8bbec4
-+ec.transition.cardwipe/2/8bpc/t1.5 0xf27eccac8bcd1151
-+ec.transition.cardwipe/2/8bpc/t0.8 0x87aacb672bc022fd
-+ec.transition.cardwipe/2/8bpc/t2.2 0xc0b431deffa18f79
-+ec.transition.cardwipe/2/32bpc/t0.5 0x2bd1dfec16fbe0e6
-+ec.transition.cardwipe/2/32bpc/t1.5 0x9869b01fe69ce6a0
-+ec.transition.cardwipe/2/32bpc/t0.8 0xa0a0daf4391646c1
-+ec.transition.cardwipe/2/32bpc/t2.2 0xa2bb25687a3bdf06
-+ec.transition.cardwipe/3/8bpc/t0.5 0x1763f40b3f209023
-+ec.transition.cardwipe/3/8bpc/t1.5 0x6321af6ebef0b558
-+ec.transition.cardwipe/3/8bpc/t0.8 0x19b6764f4c1c22d7
-+ec.transition.cardwipe/3/8bpc/t2.2 0xf5b9b9a9c872dbe1
-+ec.transition.cardwipe/3/32bpc/t0.5 0xb96f510aaddd5a09
-+ec.transition.cardwipe/3/32bpc/t1.5 0x4a05795930f41ad1
-+ec.transition.cardwipe/3/32bpc/t0.8 0x14761247465e020c
-+ec.transition.cardwipe/3/32bpc/t2.2 0xce5ef16ad62d8126
++ec.transition.cardwipe/2/8bpc/t0.5 0x41f5df47c231c658
++ec.transition.cardwipe/2/8bpc/t1.5 0x85b60e3c9845bd7d
++ec.transition.cardwipe/2/8bpc/t0.8 0x87a1a1bd9d039a8a
++ec.transition.cardwipe/2/8bpc/t2.2 0x898e81e174883072
++ec.transition.cardwipe/2/32bpc/t0.5 0xb337ff90c933408c
++ec.transition.cardwipe/2/32bpc/t1.5 0x7df2ce0e1735d4d1
++ec.transition.cardwipe/2/32bpc/t0.8 0x1992146856748d06
++ec.transition.cardwipe/2/32bpc/t2.2 0x04bd436af6dd3920
++ec.transition.cardwipe/3/8bpc/t0.5 0xd868adb7da8a4eb2
++ec.transition.cardwipe/3/8bpc/t1.5 0x32e81b40a9486fe7
++ec.transition.cardwipe/3/8bpc/t0.8 0xcde3505cf6ada84a
++ec.transition.cardwipe/3/8bpc/t2.2 0x59323fcd3bbeca31
++ec.transition.cardwipe/3/32bpc/t0.5 0x0b5f1dec51fd5031
++ec.transition.cardwipe/3/32bpc/t1.5 0x77d10c9e9262b2b3
++ec.transition.cardwipe/3/32bpc/t0.8 0xa8bc854df067b20d
++ec.transition.cardwipe/3/32bpc/t2.2 0xdd238f7078e7bf20
 diff --git a/crates/effects/tests/it/golden/timewarp.linux-x86_64.txt b/crates/effects/tests/it/golden/timewarp.linux-x86_64.txt
 index ef5567e6c..f97276080 100644
 --- a/crates/effects/tests/it/golden/timewarp.linux-x86_64.txt
@@ -51176,6 +51465,57 @@ index cf9ba45d3..d497059d1 100644
                  // The shared footerless writer: uncompressed, top-left origin, the alpha bits in the
                  // image descriptor: 8 for RGB + Alpha, 0 otherwise.
                  OutputFormat::TargaSequence => {
+diff --git a/crates/expr/src/host.rs b/crates/expr/src/host.rs
+index ca483ca9d..7b5968f09 100644
+--- a/crates/expr/src/host.rs
++++ b/crates/expr/src/host.rs
+@@ -300,6 +300,18 @@ fn by_ae_match_name<'l>(l: &'l Layer, g: &'l PropGroup, key: &Key) -> Option<&'l
+         .or_else(|| matchnames::current_name(name).and_then(|m| g.children.iter().find(|n| ae_name(n) == m)))
+         // Match names that changed only in case (`ADBE Ellipse` is now `ADBE ELLIPSE`), last, as in scripting.
+         .or_else(|| g.children.iter().find(|n| ae_name(n).eq_ignore_ascii_case(name)))
++        // After Effects' own name for a parameter where ours differs (`("Noise Type")`).
++        // Inside an effect's own group (Card Wipe's Position Jitter) the effect is further up.
++        .or_else(|| {
++            let effect = match &g.kind {
++                GroupKind::Effect { effect } => effect.as_str(),
++                _ => chain.iter().find_map(|n| match n.as_group().map(|x| &x.kind) {
++                    Some(GroupKind::Effect { effect }) => Some(effect.as_str()),
++                    _ => None,
++                })?,
++            };
++            g.children.iter().find(|n| matches!(n, Node::Prop(_)) && effectcraft_project::ae_param_names::display_nested(effect, n.match_id()).is_some_and(|a| a.eq_ignore_ascii_case(name)))
++        })
+ }
+ 
+ fn find_child<'g>(g: &'g PropGroup, key: &Key) -> Option<&'g Node> {
+diff --git a/crates/expr/src/tests.rs b/crates/expr/src/tests.rs
+index ce0cccc85..7dbfc2a32 100644
+--- a/crates/expr/src/tests.rs
++++ b/crates/expr/src/tests.rs
+@@ -2086,6 +2086,23 @@ fn a_cycle_check_keeps_its_samples_to_itself() {
+     assert!((alpha(&f) - 0.6).abs() < 0.01, "three layers: {}", alpha(&f));
+ }
+ 
++/// After Effects names a few parameters differently from our panel (Noise Alpha's seed is its
++/// "Contextual Control"); an expression written in After Effects reads them by either name, also
++/// inside an effect's own group.
++#[test]
++fn effect_parameters_answer_to_after_effects_names() {
++    let mut f = fx();
++    for (id, set) in [("ec.noise.noisealpha", "randomSeed"), ("ec.transition.cardwipe", "positionJitter/jitterSpeed")] {
++        let spec = effectcraft_effects::find(id).unwrap();
++        let mut effect = effectcraft_effects::instantiate(spec, &mut Ids(&mut f.p.next_id), spec.name, [20.0, 20.0]);
++        effect.prop_mut(set).unwrap().value = Value::Scalar(7.0);
++        f.p.comp_mut(f.cid).unwrap().layer_mut(f.a).unwrap().props.sub_mut("effects").unwrap().children.push(effect.into());
++    }
++    assert_close!(f.num("effect(\"Noise Alpha\")(\"Random Seed\")", 0.0), 7.0);
++    assert_close!(f.num("effect(\"Noise Alpha\")(\"Contextual Control\")", 0.0), 7.0);
++    assert_close!(f.num("effect(\"Card Wipe\")(\"Position Jitter\")(\"X Jitter Speed\")", 0.0), 7.0);
++}
++
+ #[test]
+ fn sample_image_maps_shape_points_into_composition_effect_pixels() {
+     let mut f = fx();
 diff --git a/crates/gpu/src/context.rs b/crates/gpu/src/context.rs
 index 7945c03d1..6f656fd51 100644
 --- a/crates/gpu/src/context.rs
@@ -52675,7 +53015,7 @@ index 433df85b2..35a4b8d4a 100644
              p.f[0][0] = (f("secondLayerOpacity") / 100.0).clamp(0.0, 1.0);
          }
 diff --git a/crates/gpu/src/fx_light.rs b/crates/gpu/src/fx_light.rs
-index 977492371..34f302d0b 100644
+index 977492371..dd07ca2bd 100644
 --- a/crates/gpu/src/fx_light.rs
 +++ b/crates/gpu/src/fx_light.rs
 @@ -7,10 +7,10 @@
@@ -52787,9 +53127,10 @@ index 977492371..34f302d0b 100644
 -    // transition::max_corner_dist.
 -    let (w, h) = (b.img.width as f64, b.img.height as f64);
 -    let maxd = [(0.0, 0.0), (w, 0.0), (0.0, h), (w, h)].iter().map(|(x, y)| metric(x - c.0, y - c.1)).fold(1e-6, f64::max);
-+    let maxd = effectcraft_effects::light_wipe_reach(ctx, shape, (s, co), b.scale);
-     let edge = if reverse { (1.0 - done) * maxd } else { done * maxd };
+-    let edge = if reverse { (1.0 - done) * maxd } else { done * maxd };
 -    let band = (maxd * 0.06).max(2.0);
++    let maxd = effectcraft_effects::light_wipe_reach(ctx, shape, (s, co), b.scale);
++    let edge = effectcraft_effects::light_wipe_edge(done, reverse, maxd);
      let ramp = (done * 20.0).min(1.0) as f32 * ((1.0 - done) * 20.0).min(1.0) as f32;
      let mut p = Params::default();
      p.u[0] = [shape, pr.b("colorFromSource") as u32, reverse as u32, 0];
@@ -53005,7 +53346,7 @@ index d8a8c80f2..f3890e1cd 100644
      b.img = out;
      Some(b)
 diff --git a/crates/gpu/src/fx_pixel2.rs b/crates/gpu/src/fx_pixel2.rs
-index 49d87d074..def116326 100644
+index 49d87d074..ef15725b5 100644
 --- a/crates/gpu/src/fx_pixel2.rs
 +++ b/crates/gpu/src/fx_pixel2.rs
 @@ -25,15 +25,17 @@ use crate::ops::mode_id;
@@ -53266,13 +53607,14 @@ index 49d87d074..def116326 100644
 +fn plastic(e: &mut Enc, ctx: &EffectCtx, b: GBuf) -> Option<GBuf> {
 +    let glass = ctx.params.get("displacement").is_some();
      // stylize3::height_field.
-     let src = crate::fx_key::fitted(e, ctx, &b, effectcraft_effects::bump_layer_id(ctx), true, false)?.unwrap_or_else(|| b.img.clone());
+-    let src = crate::fx_key::fitted(e, ctx, &b, effectcraft_effects::bump_layer_id(ctx), true, false)?.unwrap_or_else(|| b.img.clone());
 -    let soft = ctx.params.f("softness") * b.scale * 0.5;
 -    let mut hf = plane(e, &src, 1, ctx.params.e("property"), soft)?;
 -    let height = ctx.params.f("height") as f32 / 100.0;
 -    let mut disp = 0.0;
 -    if glass {
 -        disp = (ctx.params.f("displacement") * b.scale * 0.25) as f32;
++    let src = crate::fx_key::fitted(e, ctx, &b, effectcraft_effects::bump_layer_id(ctx), true, true)?.unwrap_or_else(|| b.img.clone());
 +    let hf = cc_height_field(e, ctx, &src, b.scale)?;
 +    let height = ctx.params.f("height") * b.scale;
 +    let surface = if glass {
@@ -54555,7 +54897,7 @@ index 6adf7276f..669994994 100644
                  let kind = match id {
                      "ec.color.autolevels" => 0,
 diff --git a/crates/gpu/src/fx_transition.rs b/crates/gpu/src/fx_transition.rs
-index 237e1c930..2af187537 100644
+index 237e1c930..f88842522 100644
 --- a/crates/gpu/src/fx_transition.rs
 +++ b/crates/gpu/src/fx_transition.rs
 @@ -29,19 +29,17 @@ pub(crate) const KERNELS: &[&str] = &[
@@ -54590,7 +54932,27 @@ index 237e1c930..2af187537 100644
          "ec.perspective.ccspotlight" => spotlight(e, ctx, b),
          "ec.perspective.ccenvironment" => environment(e, ctx, b),
          "ec.perspective.3dglasses" => glasses(e, ctx, b),
-@@ -118,7 +114,8 @@ fn plane(e: &mut Enc, img: &GpuImage, src: u32) -> GpuImage {
+@@ -101,9 +97,17 @@ fn fitted(e: &mut Enc, ctx: &EffectCtx, b: &GBuf, id: &str, masks_and_effects: b
+     }
+ }
+ 
++/// `util::fit_layer_corner`: the chosen layer at its own size, top left corner on this layer's.
++fn fitted_corner(e: &mut Enc, ctx: &EffectCtx, b: &GBuf, id: &str) -> Option<Option<GpuImage>> {
++    match ctx.layer_param(id, true) {
++        Some(o) => Some(Some(e.g.upload_image(&effectcraft_effects::util::fit_layer_corner(ctx, &shape(b), &o))?)),
++        None => Some(None),
++    }
++}
++
+ /// `util::layer_or_self`: the fitted layer, or the buffer itself.
+-fn layer_or_self(e: &mut Enc, ctx: &EffectCtx, b: &GBuf, id: &str) -> Option<GpuImage> {
+-    Some(fitted(e, ctx, b, id, true, false)?.unwrap_or_else(|| b.img.clone()))
++fn layer_or_self(e: &mut Enc, ctx: &EffectCtx, b: &GBuf, id: &str, stretch: bool) -> Option<GpuImage> {
++    Some(fitted(e, ctx, b, id, true, stretch)?.unwrap_or_else(|| b.img.clone()))
+ }
+ 
+ /// A plane (x) of `img`: `util::Src` index `src` times alpha (alpha itself unscaled); 11 is CC
+@@ -118,7 +122,8 @@ fn plane(e: &mut Enc, img: &GpuImage, src: u32) -> GpuImage {
  fn prop_src(prop: u32) -> u32 {
      match prop {
          5 => 6,
@@ -54600,7 +54962,7 @@ index 237e1c930..2af187537 100644
          p => p.min(4),
      }
  }
-@@ -192,11 +189,12 @@ fn radial_scale_wipe(e: &mut Enc, ctx: &EffectCtx, b: GBuf) -> Option<GBuf> {
+@@ -192,11 +197,12 @@ fn radial_scale_wipe(e: &mut Enc, ctx: &EffectCtx, b: GBuf) -> Option<GBuf> {
      if done <= 0.0 {
          return Some(b);
      }
@@ -54615,7 +54977,7 @@ index 237e1c930..2af187537 100644
      run(e, "ftr_radial_scale", &p, b, None, None)
  }
  
-@@ -209,7 +207,7 @@ fn scale_wipe(e: &mut Enc, ctx: &EffectCtx, b: GBuf) -> Option<GBuf> {
+@@ -209,7 +215,7 @@ fn scale_wipe(e: &mut Enc, ctx: &EffectCtx, b: GBuf) -> Option<GBuf> {
      let a = ctx.params.f("direction").to_radians();
      let mut p = Params::default();
      p.f[0] = f4([c.0, c.1, a.sin(), -a.cos()]);
@@ -54624,16 +54986,18 @@ index 237e1c930..2af187537 100644
      run(e, "ftr_scale", &p, b, None, None)
  }
  
-@@ -222,17 +220,18 @@ fn glass_wipe(e: &mut Enc, ctx: &EffectCtx, b: GBuf) -> Option<GBuf> {
+@@ -221,18 +227,19 @@ fn glass_wipe(e: &mut Enc, ctx: &EffectCtx, b: GBuf) -> Option<GBuf> {
+         return Some(b);
      }
      let pr = ctx.params;
-     let gimg = layer_or_self(e, ctx, &b, "gradientLayer")?;
+-    let gimg = layer_or_self(e, ctx, &b, "gradientLayer")?;
 -    let mut g = plane(e, &gimg, 4);
 -    let sm = pr.f("softness") * b.scale * 0.2;
 -    if sm > 0.05 {
 -        g = gaussian_blur(e, &g, sm, sm, true);
 -    }
 -    let soft = (pr.f("softness") / 100.0) as f32;
++    let gimg = layer_or_self(e, ctx, &b, "gradientLayer", true)?;
 +    let mut p = Params::default();
 +    p.f[0][0] = 1.0 - c;
 +    let mut g = kernel(e, "ftr_glass_pane", &p, &gimg, None, None);
@@ -54650,7 +55014,16 @@ index 237e1c930..2af187537 100644
      run(e, "ftr_glass", &p, b, Some(&g), data.as_ref())
  }
  
-@@ -259,30 +258,21 @@ fn image_wipe(e: &mut Enc, ctx: &EffectCtx, b: GBuf) -> Option<GBuf> {
+@@ -242,7 +249,7 @@ fn image_wipe(e: &mut Enc, ctx: &EffectCtx, b: GBuf) -> Option<GBuf> {
+         return Some(b);
+     }
+     let pr = ctx.params;
+-    let gimg = layer_or_self(e, ctx, &b, "layer")?;
++    let gimg = layer_or_self(e, ctx, &b, "layer", false)?;
+     let mut g = plane(e, &gimg, prop_src(pr.e("property")));
+     let bl = pr.f("blur") * b.scale * 0.5;
+     if bl > 0.05 {
+@@ -259,30 +266,21 @@ fn image_wipe(e: &mut Enc, ctx: &EffectCtx, b: GBuf) -> Option<GBuf> {
  }
  
  fn warpomatic(e: &mut Enc, ctx: &EffectCtx, b: GBuf) -> Option<GBuf> {
@@ -54689,7 +55062,7 @@ index 237e1c930..2af187537 100644
      run(e, "ftr_warpo", &p, b, Some(&m), data.as_ref())
  }
  
-@@ -296,43 +286,28 @@ fn jaws(e: &mut Enc, ctx: &EffectCtx, b: GBuf) -> Option<GBuf> {
+@@ -296,43 +294,31 @@ fn jaws(e: &mut Enc, ctx: &EffectCtx, b: GBuf) -> Option<GBuf> {
      let pr = ctx.params;
      let (cx, cy) = b.to_px(pr.v2("center"));
      let (sn, cs) = pr.f("direction").to_radians().sin_cos();
@@ -54739,11 +55112,14 @@ index 237e1c930..2af187537 100644
 -    p.f[2][0] = c as f32;
 +    p.f[0] = f4([g.along.0, g.along.1, g.down.0, g.down.1]);
 +    p.f[1] = f4([g.end, g.thick, g.lines, g.lag]);
-+    p.f[2] = f4([g.front, 0.0, 0.0, 0.0]);
++    // At Completion 100 every line has passed: far beyond the layer, so no rounding of a large
++    // front to f32 can keep a pixel the CPU clears.
++    let front = if completion(ctx) >= 1.0 { f64::from(f32::MAX) } else { g.front };
++    p.f[2] = f4([front, 0.0, 0.0, 0.0]);
      run(e, "ftr_line_sweep", &p, b, None, None)
  }
  
-@@ -342,14 +317,15 @@ fn twister(e: &mut Enc, ctx: &EffectCtx, b: GBuf) -> Option<GBuf> {
+@@ -342,14 +328,15 @@ fn twister(e: &mut Enc, ctx: &EffectCtx, b: GBuf) -> Option<GBuf> {
          return Some(b);
      }
      let pr = ctx.params;
@@ -54763,7 +55139,7 @@ index 237e1c930..2af187537 100644
      run(e, "ftr_twister", &p, b, back.as_ref(), None)
  }
  
-@@ -373,8 +349,13 @@ fn radial_shadow(e: &mut Enc, ctx: &EffectCtx, mut b: GBuf) -> Option<GBuf> {
+@@ -373,8 +360,13 @@ fn radial_shadow(e: &mut Enc, ctx: &EffectCtx, mut b: GBuf) -> Option<GBuf> {
      p.f[0] = [l.0 as f32, l.1 as f32, k as f32, pr.f("opacity") as f32 / 100.0 * color[3]];
      p.f[1] = rgb(color, pr.f("colorInfluence") as f32 / 100.0);
      let mut sh = kernel(e, "ftr_rshadow", &p, &b.img, None, None);
@@ -54778,7 +55154,7 @@ index 237e1c930..2af187537 100644
      }
      if !pr.b("shadowOnly") {
          sh = kernel(e, "ftr_under", &Params::default(), &sh, Some(&b.img), None);
-@@ -388,92 +369,25 @@ fn norm3(v: [f64; 3]) -> [f64; 3] {
+@@ -388,92 +380,25 @@ fn norm3(v: [f64; 3]) -> [f64; 3] {
      [v[0] / l, v[1] / l, v[2] / l]
  }
  
@@ -54879,7 +55255,19 @@ index 237e1c930..2af187537 100644
      run(e, "ftr_spot", &p, b, None, None)
  }
  
-@@ -521,11 +435,11 @@ fn glasses(e: &mut Enc, ctx: &EffectCtx, b: GBuf) -> Option<GBuf> {
+@@ -505,8 +430,9 @@ fn environment(e: &mut Enc, ctx: &EffectCtx, b: GBuf) -> Option<GBuf> {
+ 
+ fn glasses(e: &mut Enc, ctx: &EffectCtx, b: GBuf) -> Option<GBuf> {
+     let pr = ctx.params;
+-    let mut l = fitted(e, ctx, &b, "leftView", true, false)?.unwrap_or_else(|| b.img.clone());
+-    let mut r = fitted(e, ctx, &b, "rightView", true, false)?.unwrap_or_else(|| b.img.clone());
++    // A view of another size keeps its top left corner at the layer's (perspective2::glasses_3d).
++    let mut l = fitted_corner(e, ctx, &b, "leftView")?.unwrap_or_else(|| b.img.clone());
++    let mut r = fitted_corner(e, ctx, &b, "rightView")?.unwrap_or_else(|| b.img.clone());
+     if pr.b("leftRightSwap") {
+         std::mem::swap(&mut l, &mut r);
+     }
+@@ -521,11 +447,11 @@ fn glasses(e: &mut Enc, ctx: &EffectCtx, b: GBuf) -> Option<GBuf> {
          p.f[0] = f4([dx, dy, 0.0, 0.0]);
          kernel(e, "ftr_shift", &p, &img, None, None)
      };
@@ -54894,7 +55282,7 @@ index 237e1c930..2af187537 100644
      let out = kernel(e, "ftr_glasses", &p, &l, Some(&r), None);
      Some(GBuf { img: out, ..b })
  }
-@@ -538,12 +452,12 @@ fn bender(e: &mut Enc, ctx: &EffectCtx, b: GBuf) -> Option<GBuf> {
+@@ -538,12 +464,12 @@ fn bender(e: &mut Enc, ctx: &EffectCtx, b: GBuf) -> Option<GBuf> {
      if amount == 0.0 {
          return Some(b);
      }
@@ -54910,7 +55298,7 @@ index 237e1c930..2af187537 100644
      let mut p = Params::default();
      p.u[0][0] = pr.e("style");
      p.f[0] = f4([base.0, base.1, ux, uy]);
-@@ -552,27 +466,17 @@ fn bender(e: &mut Enc, ctx: &EffectCtx, b: GBuf) -> Option<GBuf> {
+@@ -552,27 +478,17 @@ fn bender(e: &mut Enc, ctx: &EffectCtx, b: GBuf) -> Option<GBuf> {
  }
  
  fn blobbylize(e: &mut Enc, ctx: &EffectCtx, b: GBuf) -> Option<GBuf> {
@@ -54921,10 +55309,7 @@ index 237e1c930..2af187537 100644
      }
 -    let pr = ctx.params;
 -    let soft = pr.f("softness").max(0.0) * b.scale;
-+    if cut >= 1.0 {
-+        return Some(GBuf { img: e.zeros(b.img.width, b.img.height), ..b });
-+    }
-     let blob = layer_or_self(e, ctx, &b, "blobLayer")?;
+-    let blob = layer_or_self(e, ctx, &b, "blobLayer")?;
 -    let raw = plane(e, &blob, pr.e("property").min(10));
 -    let h = gaussian_blur(e, &raw, soft * 0.42, soft * 0.42, true);
 -    let lpos = b.to_px(pr.v2("lightPosition"));
@@ -54941,6 +55326,10 @@ index 237e1c930..2af187537 100644
 -    p.f[5] = f4([if soft > 0.05 { span / 64.0 } else { 0.0 }, span * 0.34 * b.scale, (soft * 0.65).max(1.0), 1.25]);
 -    p.f[6] = f4([span * 0.5, 0.0, 0.0, 0.0]);
 -    run(e, "ftr_blob", &p, b, Some(&h), None)
++    if cut >= 1.0 {
++        return Some(GBuf { img: e.zeros(b.img.width, b.img.height), ..b });
++    }
++    let blob = layer_or_self(e, ctx, &b, "blobLayer", true)?;
 +    let hf = crate::fx_pixel2::cc_height_field(e, ctx, &blob, b.scale)?;
 +    let shift = ctx.layer_size[0].hypot(ctx.layer_size[1]) * effectcraft_effects::BLOB_SHIFT * b.scale;
 +    let surface = crate::fx_pixel2::Surface { rise: effectcraft_effects::CC_DROP_RELIEF * b.scale, shift, cut: (cut, 1.0), least: effectcraft_effects::CC_LEAST, stands: true, ambient: [1.0; 3], dust: 0.0 };
@@ -55221,10 +55610,10 @@ index 28bac980c..bcb247821 100644
      Some(b)
  }
 diff --git a/crates/gpu/src/shaders/common.wgsl b/crates/gpu/src/shaders/common.wgsl
-index f8adc64ff..597dbfac8 100644
+index f8adc64ff..2857e48ff 100644
 --- a/crates/gpu/src/shaders/common.wgsl
 +++ b/crates/gpu/src/shaders/common.wgsl
-@@ -150,6 +150,92 @@ fn tex_get_clamped(t: texture_2d<f32>, x: i32, y: i32) -> vec4<f32> {
+@@ -150,6 +150,95 @@ fn tex_get_clamped(t: texture_2d<f32>, x: i32, y: i32) -> vec4<f32> {
      return textureLoad(t, vec2<i32>(clamp(x, 0, d.x - 1), clamp(y, 0, d.y - 1)), 0);
  }
  
@@ -55299,8 +55688,11 @@ index f8adc64ff..597dbfac8 100644
 +    let last = vec2<i32>(ceil(hi));
 +    var acc = vec4<f32>(0.0);
 +    var sum = 0.0;
++    // Weights as shares of the footprint, so the sum stays within the values (no overflow on huge
++    // HDR values whose mean is finite).
++    let area = (hi.x - lo.x) * (hi.y - lo.y);
 +    for (var j = first.y; j < last.y; j++) {
-+        let ky = min(hi.y, f32(j) + 1.0) - max(lo.y, f32(j));
++        let ky = (min(hi.y, f32(j) + 1.0) - max(lo.y, f32(j))) / area;
 +        for (var i = first.x; i < last.x; i++) {
 +            let k = ky * (min(hi.x, f32(i) + 1.0) - max(lo.x, f32(i)));
 +            if (clamped) {
@@ -55317,7 +55709,7 @@ index f8adc64ff..597dbfac8 100644
  // Image::sample_bilinear (pixel centres at +0.5; transparent outside).
  fn sample_bilinear(t: texture_2d<f32>, x: f32, y: f32) -> vec4<f32> {
      let fx = x - 0.5;
-@@ -385,6 +471,11 @@ fn luminance(c: vec3<f32>) -> f32 {
+@@ -385,6 +474,11 @@ fn luminance(c: vec3<f32>) -> f32 {
      return 0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z;
  }
  
@@ -55329,7 +55721,7 @@ index f8adc64ff..597dbfac8 100644
  // ---------------------------------------------------------------- blend modes (color::blend)
  // Mode numbers are indices into BlendMode::ALL.
  
-@@ -430,6 +521,12 @@ fn soft_light(cb: f32, cs: f32) -> f32 {
+@@ -430,6 +524,12 @@ fn soft_light(cb: f32, cs: f32) -> f32 {
  }
  
  fn vivid(cb: f32, cs: f32) -> f32 {
@@ -55342,7 +55734,7 @@ index f8adc64ff..597dbfac8 100644
      if (cs <= 0.5) {
          return burn(cb, 2.0 * cs);
      }
-@@ -470,7 +567,8 @@ fn separable(mode: u32, cb: f32, cs: f32) -> f32 {
+@@ -470,7 +570,8 @@ fn separable(mode: u32, cb: f32, cs: f32) -> f32 {
              return max(cb, 2.0 * cs - 1.0);
          }
          case 22u: {
@@ -55352,7 +55744,7 @@ index f8adc64ff..597dbfac8 100644
                  return 1.0;
              }
              return 0.0;
-@@ -534,13 +632,13 @@ fn non_separable(mode: u32, cb: vec3<f32>, cs: vec3<f32>) -> vec3<f32> {
+@@ -534,13 +635,13 @@ fn non_separable(mode: u32, cb: vec3<f32>, cs: vec3<f32>) -> vec3<f32> {
          case 30u: { return set_lum(cs, blum(cb)); }
          case 31u: { return set_lum(cb, blum(cs)); }
          case 8u: {
@@ -55368,7 +55760,7 @@ index f8adc64ff..597dbfac8 100644
                  return cs;
              }
              return cb;
-@@ -583,8 +681,8 @@ fn blend_pixel(mode: u32, dst: vec4<f32>, src: vec4<f32>, noise: f32) -> vec4<f3
+@@ -583,8 +684,8 @@ fn blend_pixel(mode: u32, dst: vec4<f32>, src: vec4<f32>, noise: f32) -> vec4<f3
          }
          case 32u: { return dst * sa; }
          case 34u: { return dst * (1.0 - sa); }
@@ -55379,7 +55771,7 @@ index f8adc64ff..597dbfac8 100644
          case 36u: { return vec4<f32>(src.xyz + dst.xyz * (1.0 - sa), min(sa + da, 1.0)); }
          case 37u: { return vec4<f32>(src.xyz + dst.xyz * (1.0 - sa), sa + da - sa * da); }
          default: {}
-@@ -685,6 +783,35 @@ fn hsl_to_rgb(h: f32, s: f32, l: f32) -> vec3<f32> {
+@@ -685,6 +786,35 @@ fn hsl_to_rgb(h: f32, s: f32, l: f32) -> vec3<f32> {
      return vec3<f32>(hsl_channel(h + 1.0 / 3.0, p, q), hsl_channel(h, p, q), hsl_channel(h - 1.0 / 3.0, p, q));
  }
  
@@ -55906,16 +56298,19 @@ index dd6a09b37..41cc347ea 100644
      let spillv = fg[ix.x] - spill / P.f[1].w;
      // Written out instead of `fg[ix.x] -= …`: FXC cannot use a vector component
 diff --git a/crates/gpu/src/shaders/fx_distort.wgsl b/crates/gpu/src/shaders/fx_distort.wgsl
-index 1d9c1149d..7696dead2 100644
+index 1d9c1149d..669248a12 100644
 --- a/crates/gpu/src/shaders/fx_distort.wgsl
 +++ b/crates/gpu/src/shaders/fx_distort.wgsl
-@@ -14,8 +14,35 @@ fn dst_inside(p: vec2<i32>) -> bool {
+@@ -14,8 +14,38 @@ fn dst_inside(p: vec2<i32>) -> bool {
      return p.x < d.x && p.y < d.y;
  }
  
 -// ---------------------------------------------------------------- Twirl (distort::twirl)
 -// f[0] = (cx, cy, radius, angle in radians)
 +// distort::bell_fall.
++// Where it reaches 0, in radii (distort::BELL_END): Twirl and Ripple reach that far.
++const DST_BELL_END: f32 = 1.0087735;
++
 +fn dst_bell_fall(t: f32) -> f32 {
 +    return max((exp(-2.35 * t * t) - 0.0915) / 0.9085, 0.0);
 +}
@@ -55937,7 +56332,7 @@ index 1d9c1149d..7696dead2 100644
 +    let c = P.f[0].xy;
 +    let d = q - c;
 +    let l = length(d);
-+    if (l >= P.f[0].z) {
++    if (l >= P.f[0].z * DST_BELL_END) {
 +        return q;
 +    }
 +    let a = -P.f[0].w * dst_bell_fall(l / P.f[0].z);
@@ -55947,7 +56342,7 @@ index 1d9c1149d..7696dead2 100644
  @compute @workgroup_size(16, 16)
  fn dst_twirl(@builtin(global_invocation_id) gid: vec3<u32>) {
      let p = vec2<i32>(gid.xy);
-@@ -23,24 +50,17 @@ fn dst_twirl(@builtin(global_invocation_id) gid: vec3<u32>) {
+@@ -23,24 +53,17 @@ fn dst_twirl(@builtin(global_invocation_id) gid: vec3<u32>) {
          return;
      }
      let q = dst_centre(p);
@@ -55963,7 +56358,7 @@ index 1d9c1149d..7696dead2 100644
 -        let sn = sin(a);
 -        let co = cos(a);
 -        s = vec2<f32>(c.x + dx * co - dy * sn, c.y + dx * sn + dy * co);
-+    if (distance(q, P.f[0].xy) >= P.f[0].z + 1.0) {
++    if (distance(q, P.f[0].xy) >= P.f[0].z * DST_BELL_END + 1.0) {
 +        textureStore(out, p, textureLoad(src, p, 0));
 +        return;
      }
@@ -55979,7 +56374,7 @@ index 1d9c1149d..7696dead2 100644
  @compute @workgroup_size(16, 16)
  fn dst_bulge(@builtin(global_invocation_id) gid: vec3<u32>) {
      let p = vec2<i32>(gid.xy);
-@@ -56,13 +76,15 @@ fn dst_bulge(@builtin(global_invocation_id) gid: vec3<u32>) {
+@@ -56,13 +79,15 @@ fn dst_bulge(@builtin(global_invocation_id) gid: vec3<u32>) {
      let d2 = dx * dx + dy * dy;
      var s = q;
      if (d2 < 1.0) {
@@ -56000,7 +56395,7 @@ index 1d9c1149d..7696dead2 100644
          }
          let k = 1.0 - amt;
          s = vec2<f32>(c.x + dx * rx * k, c.y + dy * ry * k);
-@@ -77,13 +99,14 @@ fn dst_half_circle(u: f32) -> f32 {
+@@ -77,13 +102,14 @@ fn dst_half_circle(u: f32) -> f32 {
      return sqrt(max(1.0 - v * v, 0.0));
  }
  
@@ -56020,7 +56415,7 @@ index 1d9c1149d..7696dead2 100644
      let ph = cf - floor(cf);
      switch kind {
          case 1u: {
-@@ -102,21 +125,29 @@ fn dst_wave_shape(kind: u32, cf: f32, ci: f32, seed: u32) -> f32 {
+@@ -102,21 +128,29 @@ fn dst_wave_shape(kind: u32, cf: f32, ci: f32, seed: u32) -> f32 {
              return -dst_half_circle(ph * 2.0 - 1.0);
          }
          case 5u: {
@@ -56059,7 +56454,7 @@ index 1d9c1149d..7696dead2 100644
          }
          default: {
              return sin(ph * DST_TAU);
-@@ -143,9 +174,9 @@ fn dst_wave_pin(pin: u32, x: f32, y: f32, r: vec4<f32>) -> f32 {
+@@ -143,9 +177,9 @@ fn dst_wave_pin(pin: u32, x: f32, y: f32, r: vec4<f32>) -> f32 {
      }
  }
  
@@ -56072,7 +56467,7 @@ index 1d9c1149d..7696dead2 100644
  @compute @workgroup_size(16, 16)
  fn dst_wavewarp(@builtin(global_invocation_id) gid: vec3<u32>) {
      let p = vec2<i32>(gid.xy);
-@@ -153,15 +184,23 @@ fn dst_wavewarp(@builtin(global_invocation_id) gid: vec3<u32>) {
+@@ -153,15 +187,23 @@ fn dst_wavewarp(@builtin(global_invocation_id) gid: vec3<u32>) {
          return;
      }
      let q = dst_centre(p);
@@ -56105,15 +56500,17 @@ index 1d9c1149d..7696dead2 100644
  }
  
  // ---------------------------------------------------------------- Ripple (distort::ripple)
-@@ -180,23 +219,19 @@ fn dst_ripple(@builtin(global_invocation_id) gid: vec3<u32>) {
+@@ -179,24 +221,20 @@ fn dst_ripple(@builtin(global_invocation_id) gid: vec3<u32>) {
+     let dy = q.y - c.y;
      let d = sqrt(dx * dx + dy * dy);
      var s = q;
-     if (d < r && d != 0.0) {
+-    if (d < r && d != 0.0) {
 -        let h = P.f[1].x;
 -        let fall = 1.0 - d / r;
 -        let arg = d / P.f[0].w * DST_TAU + P.f[1].y;
 -        let o = sin(arg) * h * fall;
 -        var t = 0.0;
++    if (d < r * DST_BELL_END && d != 0.0) {
 +        let u = d / r;
 +        let o = cos(d / P.f[0].w * DST_TAU + P.f[1].y) * P.f[1].x;
          if (P.u[0].x != 0u) {
@@ -56135,7 +56532,7 @@ index 1d9c1149d..7696dead2 100644
  @compute @workgroup_size(16, 16)
  fn dst_cclens(@builtin(global_invocation_id) gid: vec3<u32>) {
      let p = vec2<i32>(gid.xy);
-@@ -213,53 +248,37 @@ fn dst_cclens(@builtin(global_invocation_id) gid: vec3<u32>) {
+@@ -213,53 +251,37 @@ fn dst_cclens(@builtin(global_invocation_id) gid: vec3<u32>) {
          textureStore(out, p, vec4<f32>(0.0));
          return;
      }
@@ -56211,7 +56608,7 @@ index 1d9c1149d..7696dead2 100644
  @compute @workgroup_size(16, 16)
  fn dst_turbulent(@builtin(global_invocation_id) gid: vec3<u32>) {
      let p = vec2<i32>(gid.xy);
-@@ -267,55 +286,27 @@ fn dst_turbulent(@builtin(global_invocation_id) gid: vec3<u32>) {
+@@ -267,55 +289,27 @@ fn dst_turbulent(@builtin(global_invocation_id) gid: vec3<u32>) {
          return;
      }
      let q = dst_centre(p);
@@ -56284,7 +56681,7 @@ index 1d9c1149d..7696dead2 100644
  }
  
  // ---------------------------------------------------------------- Displacement Map (distort2)
-@@ -328,10 +319,15 @@ fn dst_pick(s: u32, c: vec3<f32>, a: f32) -> f32 {
+@@ -328,10 +322,15 @@ fn dst_pick(s: u32, c: vec3<f32>, a: f32) -> f32 {
          case 1u: { return c.y; }
          case 2u: { return c.z; }
          case 3u: { return a; }
@@ -56302,7 +56699,7 @@ index 1d9c1149d..7696dead2 100644
          case 8u: { return 1.0; }
          case 9u: { return 0.5; }
          default: { return 0.0; }
-@@ -339,8 +335,13 @@ fn dst_pick(s: u32, c: vec3<f32>, a: f32) -> f32 {
+@@ -339,8 +338,13 @@ fn dst_pick(s: u32, c: vec3<f32>, a: f32) -> f32 {
  }
  
  // Preserve intensity gradients in premultiplied maps. Hue and saturation use straight colour.
@@ -56318,7 +56715,7 @@ index 1d9c1149d..7696dead2 100644
  }
  
  // u[0] = (horizontal source, vertical source, map mode: 0 self, 1 fitted layer (transparent
-@@ -377,15 +378,8 @@ fn dst_displace(@builtin(global_invocation_id) gid: vec3<u32>) {
+@@ -377,15 +381,8 @@ fn dst_displace(@builtin(global_invocation_id) gid: vec3<u32>) {
          c = unpremul_rgb(m.xyz, a);
      }
      let al = max(a, 0.0);
@@ -56336,7 +56733,7 @@ index 1d9c1149d..7696dead2 100644
      if (dx == 0.0 && dy == 0.0) {
          textureStore(out, p, px);
          return;
-@@ -515,10 +509,6 @@ fn dst_blend_with(orig: vec4<f32>, fx: vec4<f32>, k: f32) -> vec4<f32> {
+@@ -515,10 +512,6 @@ fn dst_blend_with(orig: vec4<f32>, fx: vec4<f32>, k: f32) -> vec4<f32> {
      return fx + (orig - fx) * k;
  }
  
@@ -56347,7 +56744,7 @@ index 1d9c1149d..7696dead2 100644
  // u[0].x = invert; f[0].x = blend with original.
  @compute @workgroup_size(16, 16)
  fn dst_findedges(@builtin(global_invocation_id) gid: vec3<u32>) {
-@@ -528,18 +518,21 @@ fn dst_findedges(@builtin(global_invocation_id) gid: vec3<u32>) {
+@@ -528,18 +521,21 @@ fn dst_findedges(@builtin(global_invocation_id) gid: vec3<u32>) {
      }
      let x = p.x;
      let y = p.y;
@@ -56380,7 +56777,7 @@ index 1d9c1149d..7696dead2 100644
  }
  
  // f[0] = (dx, dy, contrast, blend with original).
-@@ -553,9 +546,8 @@ fn dst_emboss(@builtin(global_invocation_id) gid: vec3<u32>) {
+@@ -553,9 +549,8 @@ fn dst_emboss(@builtin(global_invocation_id) gid: vec3<u32>) {
      let d = P.f[0].xy;
      let a = sample_bilinear_clamped(src, q.x + d.x, q.y + d.y);
      let c = sample_bilinear_clamped(src, q.x - d.x, q.y - d.y);
@@ -57958,7 +58355,7 @@ index 72d746809..a85b0a549 100644
      textureStore(out, p, px);
  }
 diff --git a/crates/gpu/src/shaders/fx_noise.wgsl b/crates/gpu/src/shaders/fx_noise.wgsl
-index 11253b433..0881935e8 100644
+index 11253b433..4d8dddb72 100644
 --- a/crates/gpu/src/shaders/fx_noise.wgsl
 +++ b/crates/gpu/src/shaders/fx_noise.wgsl
 @@ -135,7 +135,7 @@ fn fxn_median_out(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -58419,6 +58816,15 @@ index 11253b433..0881935e8 100644
      } else if (ov == 2u) {
          let t = val - 2.0 * floor(val / 2.0);
          val = select(t, 2.0 - t, t > 1.0);
+@@ -647,7 +705,7 @@ fn fxn_noise_alpha(@builtin(global_invocation_id) gid: vec3<u32>) {
+             na = select(0.0, a + n * k, a > 0.0);
+         }
+         case 2u: {
+-            na = a * (1.0 + (2.0 * n - 1.0) * k);
++            na = a * (1.0 + 2.0 * k * (n - 1.0));
+         }
+         default: {
+             na = a + (2.0 * n - 1.0) * k * 4.0 * a * (1.0 - a);
 @@ -792,6 +850,23 @@ fn fxn_rg_texture(@builtin(global_invocation_id) gid: vec3<u32>) {
      textureStore(out, p, vec4<f32>(f.xyz + (o.xyz - f.xyz) * P.f[0].x, f.w));
  }
@@ -63483,10 +63889,22 @@ index fff993783..55f0cc4ca 100644
      for (top, bottom, perspective, adjustment, y, opaque) in cases {
          let mut params =
 diff --git a/crates/gpu/src/tests/fx_transition.rs b/crates/gpu/src/tests/fx_transition.rs
-index 9ffd2746c..7e6ef93ef 100644
+index 9ffd2746c..0a8589138 100644
 --- a/crates/gpu/src/tests/fx_transition.rs
 +++ b/crates/gpu/src/tests/fx_transition.rs
-@@ -87,13 +87,6 @@ fn perspective() {
+@@ -63,7 +63,11 @@ fn geometric_transitions() {
+     for shape in 1..4 {
+         effect_case("ec.transition.ccjaws", &[("completion", n(20.0)), ("shape", e(shape)), ("direction", n(25.0)), ("width", n(13.0))]);
+     }
++    // A cut that lands exactly on whole pixels: both sides must round the travel the same way.
++    effect_case("ec.transition.ccjaws", &[("completion", n(20.0)), ("shape", e(2)), ("height", n(20.0)), ("width", n(50.0)), ("center", pt(35.0, 22.0))]);
+     effect_case("ec.transition.cclinesweep", &[("completion", n(40.0))]);
++    // The end of a long sweep (Slant far below 0) still clears every pixel.
++    effect_case("ec.transition.cclinesweep", &[("completion", n(100.0)), ("slant", n(-500.0)), ("thickness", n(1.0))]);
+     effect_case(
+         "ec.transition.cclinesweep",
+         &[("completion", n(50.0)), ("direction", n(35.0)), ("slant", n(-12.0)), ("thickness", n(7.0)), ("flipDirection", on())],
+@@ -87,13 +91,6 @@ fn perspective() {
          ],
      );
      effect_case("ec.perspective.radialshadow", &[("shadowOnly", on()), ("opacity", n(80.0)), ("resizeLayer", on())]);
@@ -63729,6 +64147,165 @@ index 889e51a26..b860278f0 100644
      // Volumes approach the analytic ones.
      let cube = mesh(PrimitiveKind::Cube, &PrimParams { size: [2.0, 3.0, 4.0], ..Default::default() });
      assert!((volume(&cube) - 24.0).abs() < 1e-4);
+diff --git a/crates/project/src/ae_param_names.rs b/crates/project/src/ae_param_names.rs
+new file mode 100644
+index 000000000..5e8771a2c
+--- /dev/null
++++ b/crates/project/src/ae_param_names.rs
+@@ -0,0 +1,153 @@
++//! The names After Effects 26.0 gives effect parameters where ours differ (Noise's "Noise Type"
++//! is the checkbox our UI labels "Use Color Noise"; Card Wipe's first "Jitter Speed" is "X
++//! Jitter Speed"). Scripts and expressions written for After Effects find the parameter by
++//! either name. Read from the property lists After Effects 26.0 printed in our test rounds.
++
++/// (effect id, parameter id, After Effects name), sorted.
++const NAMES: &[(&str, &str, &str)] = &[
++    ("ec.blur.cameralens", "repeatEdge", "Edge Behavior"),
++    ("ec.blur.channel", "repeatEdge", "Edge Behavior"),
++    ("ec.blur.compound", "stretchMapToFit", "If Layer Sizes Differ"),
++    ("ec.channel.arithmetic", "clip", "Clipping"),
++    ("ec.channel.removecolormatting", "clipHdr", "Clipping"),
++    ("ec.channel.setchannels", "stretchLayersToFit", "If Layer Sizes Differ"),
++    ("ec.channel.setmatte", "stretchMatteToFit", "If Layer Sizes Differ"),
++    ("ec.color.cckernel", "absolute", "Absolute Values"),
++    ("ec.color.cckernel", "k1", "1 - L1"),
++    ("ec.color.cckernel", "k2", "2 - L1"),
++    ("ec.color.cckernel", "k3", "3 - L1"),
++    ("ec.color.cckernel", "k4", "1 - L2"),
++    ("ec.color.cckernel", "k5", "2 - L2"),
++    ("ec.color.cckernel", "k6", "3 - L2"),
++    ("ec.color.cckernel", "k7", "1 - L3"),
++    ("ec.color.cckernel", "k8", "2 - L3"),
++    ("ec.color.cckernel", "k9", "3 - L3"),
++    ("ec.color.cckernel", "scale", "Divider"),
++    ("ec.color.exposure", "blue/blueExposure", "Blue Exposure"),
++    ("ec.color.exposure", "blue/blueGamma", "Blue Gamma Correction"),
++    ("ec.color.exposure", "blue/blueOffset", "Blue Offset"),
++    ("ec.color.exposure", "green/greenExposure", "Green Exposure"),
++    ("ec.color.exposure", "green/greenGamma", "Green Gamma Correction"),
++    ("ec.color.exposure", "green/greenOffset", "Green Offset"),
++    ("ec.color.exposure", "red/redExposure", "Red Exposure"),
++    ("ec.color.exposure", "red/redGamma", "Red Gamma Correction"),
++    ("ec.color.exposure", "red/redOffset", "Red Offset"),
++    ("ec.color.selectivecolor", "details/blacks/blacksBlack", "Black"),
++    ("ec.color.selectivecolor", "details/blacks/blacksCyan", "Cyan"),
++    ("ec.color.selectivecolor", "details/blacks/blacksMagenta", "Magenta"),
++    ("ec.color.selectivecolor", "details/blacks/blacksYellow", "Yellow"),
++    ("ec.color.selectivecolor", "details/blues/bluesBlack", "Black"),
++    ("ec.color.selectivecolor", "details/blues/bluesCyan", "Cyan"),
++    ("ec.color.selectivecolor", "details/blues/bluesMagenta", "Magenta"),
++    ("ec.color.selectivecolor", "details/blues/bluesYellow", "Yellow"),
++    ("ec.color.selectivecolor", "details/cyans/cyansBlack", "Black"),
++    ("ec.color.selectivecolor", "details/cyans/cyansCyan", "Cyan"),
++    ("ec.color.selectivecolor", "details/cyans/cyansMagenta", "Magenta"),
++    ("ec.color.selectivecolor", "details/cyans/cyansYellow", "Yellow"),
++    ("ec.color.selectivecolor", "details/greens/greensBlack", "Black"),
++    ("ec.color.selectivecolor", "details/greens/greensCyan", "Cyan"),
++    ("ec.color.selectivecolor", "details/greens/greensMagenta", "Magenta"),
++    ("ec.color.selectivecolor", "details/greens/greensYellow", "Yellow"),
++    ("ec.color.selectivecolor", "details/magentas/magentasBlack", "Black"),
++    ("ec.color.selectivecolor", "details/magentas/magentasCyan", "Cyan"),
++    ("ec.color.selectivecolor", "details/magentas/magentasMagenta", "Magenta"),
++    ("ec.color.selectivecolor", "details/magentas/magentasYellow", "Yellow"),
++    ("ec.color.selectivecolor", "details/neutrals/neutralsBlack", "Black"),
++    ("ec.color.selectivecolor", "details/neutrals/neutralsCyan", "Cyan"),
++    ("ec.color.selectivecolor", "details/neutrals/neutralsMagenta", "Magenta"),
++    ("ec.color.selectivecolor", "details/neutrals/neutralsYellow", "Yellow"),
++    ("ec.color.selectivecolor", "details/reds/redsBlack", "Black"),
++    ("ec.color.selectivecolor", "details/reds/redsCyan", "Cyan"),
++    ("ec.color.selectivecolor", "details/reds/redsMagenta", "Magenta"),
++    ("ec.color.selectivecolor", "details/reds/redsYellow", "Yellow"),
++    ("ec.color.selectivecolor", "details/whites/whitesBlack", "Black"),
++    ("ec.color.selectivecolor", "details/whites/whitesCyan", "Cyan"),
++    ("ec.color.selectivecolor", "details/whites/whitesMagenta", "Magenta"),
++    ("ec.color.selectivecolor", "details/whites/whitesYellow", "Yellow"),
++    ("ec.color.selectivecolor", "details/yellows/yellowsBlack", "Black"),
++    ("ec.color.selectivecolor", "details/yellows/yellowsCyan", "Cyan"),
++    ("ec.color.selectivecolor", "details/yellows/yellowsMagenta", "Magenta"),
++    ("ec.color.selectivecolor", "details/yellows/yellowsYellow", "Yellow"),
++    ("ec.distort.bulge", "pinAllEdges", "Pinning"),
++    ("ec.distort.ccripplepulse", "renderBump", "Render Bump Map (RGBA)"),
++    ("ec.distort.displacementmap", "wrapPixelsAround", "Edge Behavior"),
++    ("ec.distort.opticscompensation", "optimalPixels", "Optimal Pixels (Invalidates Reversal)"),
++    ("ec.generate.advancedlightning", "direction", "Contextual Control"),
++    ("ec.generate.cellpattern", "contrast", "Contextual Slider"),
++    ("ec.generate.circle", "thickness", "Contextual Slider"),
++    ("ec.generate.fractal", "fractalColor/edgeHighlight", "Edge Highlight (Force LQ)"),
++    ("ec.generate.paintbucket", "featherSoftness", "Contextual Slider"),
++    ("ec.generate.vegas", "blendMode", "Blend Mode"),
++    ("ec.generate.vegas", "channel", "Channel"),
++    ("ec.generate.vegas", "color", "Color"),
++    ("ec.generate.vegas", "endOpacity", "End Opacity"),
++    ("ec.generate.vegas", "hardness", "Hardness"),
++    ("ec.generate.vegas", "ifLayerSizesDiffer", "If Layer Sizes Differ"),
++    ("ec.generate.vegas", "inputLayer", "Input Layer"),
++    ("ec.generate.vegas", "invertInput", "Invert Input"),
++    ("ec.generate.vegas", "length", "Length"),
++    ("ec.generate.vegas", "midpointOpacity", "Mid-point Opacity"),
++    ("ec.generate.vegas", "midpointPosition", "Mid-point Position"),
++    ("ec.generate.vegas", "path", "Path"),
++    ("ec.generate.vegas", "preBlur", "Pre-Blur"),
++    ("ec.generate.vegas", "randomPhase", "Random Phase"),
++    ("ec.generate.vegas", "randomSeed", "Random Seed"),
++    ("ec.generate.vegas", "renderMode", "Render"),
++    ("ec.generate.vegas", "rotation", "Rotation"),
++    ("ec.generate.vegas", "segmentDistribution", "Segment Distribution"),
++    ("ec.generate.vegas", "segments", "Segments"),
++    ("ec.generate.vegas", "selectedContour", "Selected Contour"),
++    ("ec.generate.vegas", "shorterContoursHave", "Shorter Contours Have"),
++    ("ec.generate.vegas", "startOpacity", "Start Opacity"),
++    ("ec.generate.vegas", "threshold", "Threshold"),
++    ("ec.generate.vegas", "tolerance", "Tolerance"),
++    ("ec.generate.vegas", "width", "Width"),
++    ("ec.keying.keylight", "edgeColourCorrection/edgeColourBalanceHue", "Hue"),
++    ("ec.keying.keylight", "edgeColourCorrection/edgeColourBalanceSaturation", "Sat"),
++    ("ec.keying.keylight", "edgeColourCorrection/edgeColourSuppression", "Suppress"),
++    ("ec.keying.keylight", "foregroundColourCorrection/colourBalanceHue", "Hue"),
++    ("ec.keying.keylight", "foregroundColourCorrection/colourBalanceSaturation", "Sat"),
++    ("ec.keying.keylight", "foregroundColourCorrection/colourSuppression", "Suppress"),
++    ("ec.noise.noise", "clip", "Clipping"),
++    ("ec.noise.noise", "color", "Noise Type"),
++    ("ec.noise.noisealpha", "noiseOptions/cycle", "Cycle (in Revolutions)"),
++    ("ec.noise.noisealpha", "randomSeed", "Contextual Control"),
++    ("ec.obsolete.basic3d", "preview/drawPreviewWireframe", "Preview"),
++    ("ec.obsolete.lightning", "rerunAtEachFrame", "Simulation"),
++    ("ec.stylize.strobe", "randomStrobeProbability", "Random Strobe Probablity"),
++    ("ec.time.ccforcemotionblur", "motionBlurLevels", "Motion Blur Samples"),
++    ("ec.time.ccforcemotionblur", "overrideShutterAngle", "Override Shutter Settings"),
++    ("ec.time.timedisplacement", "stretchMap", "If Layer Sizes Differ"),
++    ("ec.time.timewarp", "sourceCrops/bottomCrop", "Bottom"),
++    ("ec.time.timewarp", "sourceCrops/leftCrop", "Left"),
++    ("ec.time.timewarp", "sourceCrops/rightCrop", "Right"),
++    ("ec.time.timewarp", "sourceCrops/topCrop", "Top"),
++    ("ec.time.timewarp", "tuning/weighting/blueWeighting", "Blue Weight"),
++    ("ec.time.timewarp", "tuning/weighting/greenWeighting", "Green Weight"),
++    ("ec.time.timewarp", "tuning/weighting/redWeighting", "Red Weight"),
++    ("ec.transition.cardwipe", "positionJitter/jitterSpeed", "X Jitter Speed"),
++    ("ec.transition.cardwipe", "rotationJitter/rotJitterSpeed", "X Rot Jitter Speed"),
++];
++
++/// After Effects' name for parameter `param` of effect `effect`, when it differs from ours.
++pub fn display(effect: &str, param: &str) -> Option<&'static str> {
++    NAMES.binary_search_by(|(e, p, _)| (*e, *p).cmp(&(effect, param))).ok().map(|i| NAMES[i].2)
++}
++
++/// [`display`] for a parameter inside a topic of the effect, where only the last part of its
++/// id (`jitterSpeed` of `positionJitter/jitterSpeed`) is at hand.
++pub fn display_nested(effect: &str, param: &str) -> Option<&'static str> {
++    display(effect, param).or_else(|| {
++        NAMES.iter().find(|(e, p, _)| *e == effect && p.rsplit('/').next() == Some(param)).map(|(_, _, n)| *n)
++    })
++}
++
++#[cfg(test)]
++mod tests {
++    #[test]
++    fn sorted_and_found() {
++        assert!(super::NAMES.windows(2).all(|w| (w[0].0, w[0].1) < (w[1].0, w[1].1)));
++        assert_eq!(super::display("ec.noise.noise", "color"), Some("Noise Type"));
++        assert_eq!(super::display("ec.noise.noise", "amountOfNoise"), None);
++    }
++}
 diff --git a/crates/project/src/build.rs b/crates/project/src/build.rs
 index cc5b3e30e..7beac0203 100644
 --- a/crates/project/src/build.rs
@@ -63781,6 +64358,18 @@ index 2c43f4fe7..327dfcaf5 100644
                  crate::Node::Group(sub) => any_expr(sub),
              })
          }
+diff --git a/crates/project/src/lib.rs b/crates/project/src/lib.rs
+index fa9539b69..15c51e8fa 100644
+--- a/crates/project/src/lib.rs
++++ b/crates/project/src/lib.rs
+@@ -7,6 +7,7 @@
+ #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
+ 
+ pub mod ae_order;
++pub mod ae_param_names;
+ pub mod build;
+ pub mod dolby_vision;
+ pub mod essential;
 diff --git a/crates/project/src/matchnames.rs b/crates/project/src/matchnames.rs
 index 1932b0f66..acb119bf9 100644
 --- a/crates/project/src/matchnames.rs
@@ -64413,6 +65002,40 @@ index 3bea9a74c..437378b23 100644
  #[test]
  fn shadows_darken_the_receiver() {
      let (mut p, cid) = project(200, 150);
+diff --git a/crates/script/src/model.rs b/crates/script/src/model.rs
+index 8858ca3a0..270ca9970 100644
+--- a/crates/script/src/model.rs
++++ b/crates/script/src/model.rs
+@@ -456,6 +456,17 @@ const NESTED_CHILD_DEPTH: u8 = 3;
+ 
+ /// The child of `g` that a string key names. The direct children are searched first, then the
+ /// groups nested below them, up to `depth` levels.
++/// The effect `g` is, or sits in.
++fn effect_of<'a>(l: &'a Layer, g: &'a PropGroup) -> Option<&'a str> {
++    if let GroupKind::Effect { effect } = &g.kind {
++        return Some(effect);
++    }
++    chain(l, g.uid)?.into_iter().find_map(|n| match n.as_group().map(|x| &x.kind) {
++        Some(GroupKind::Effect { effect }) => Some(effect.as_str()),
++        _ => None,
++    })
++}
++
+ fn find_child<'a>(l: &'a Layer, g: &'a PropGroup, k: &str, depth: u8) -> Option<&'a Node> {
+     let chain_of = |n: &Node| -> String {
+         let mut ch = if g.uid == l.props.uid { vec![] } else { chain(l, g.uid).unwrap_or_default() };
+@@ -474,6 +485,11 @@ fn find_child<'a>(l: &'a Layer, g: &'a PropGroup, k: &str, depth: u8) -> Option<
+         .or_else(|| g.children.iter().find(|n| n.name().eq_ignore_ascii_case(k)))
+         .or_else(|| g.children.iter().find(|n| loose(n.name()) == lk || loose(n.match_id()) == lk))
+         .or_else(|| alias(&lk).and_then(|m| g.children.iter().find(|n| n.match_id() == m)))
++        // After Effects' own name where ours differs (`Noise Type` for our `Use Color Noise`).
++        .or_else(|| {
++            let effect = effect_of(l, g)?;
++            g.children.iter().find(|n| matches!(n, Node::Prop(_)) && effectcraft_project::ae_param_names::display_nested(effect, n.match_id()).is_some_and(|a| loose(a) == lk))
++        })
+         .or_else(|| {
+             if depth == 0 {
+                 return None;
 diff --git a/crates/script/src/prelude.js b/crates/script/src/prelude.js
 index 484a63458..b88a125c6 100644
 --- a/crates/script/src/prelude.js
@@ -64435,6 +65058,34 @@ index 484a63458..b88a125c6 100644
  
    // Essential Graphics: expose this property in `comp` (its own composition).
    P.canAddToMotionGraphicsTemplate = function (comp) {
+diff --git a/crates/script/src/tests.rs b/crates/script/src/tests.rs
+index 2bb9d9f3c..9b6ba134f 100644
+--- a/crates/script/src/tests.rs
++++ b/crates/script/src/tests.rs
+@@ -165,6 +165,23 @@ fn effects_use_after_effects_match_names_and_accept_legacy_ones() {
+     );
+ }
+ 
++/// Scripts written for After Effects name a parameter as After Effects does where our label
++/// differs: Noise's checkbox "Use Color Noise" is "Noise Type", Noise Alpha's Random Seed is its
++/// "Contextual Control"; Card Wipe's "X Jitter Speed" is now our name too.
++#[test]
++fn parameters_answer_to_after_effects_names() {
++    let mut s = session();
++    let o = ok(
++        &mut s,
++        r#"var c = app.project.items.addComp("N", 100, 100, 1, 1, 12); var l = c.layers.addSolid([1,1,1], "S", 100, 100, 1);
++           var fx = l.property("ADBE Effect Parade");
++           var n = fx.addProperty("ADBE Noise2"), a = fx.addProperty("ADBE Noise Alpha2"), w = fx.addProperty("APC CardWipeCam");
++           [n.property("Noise Type").matchName, n.property("Clipping").matchName, a.property("Contextual Control").name,
++            w.property("X Jitter Speed").name, w.property("X Rot Jitter Speed").name]"#,
++    );
++    assert_eq!(o.result, json!(["ADBE Noise2-0002", "ADBE Noise2-0003", "Random Seed", "X Jitter Speed", "X Rot Jitter Speed"]));
++}
++
+ /// #3113: names that changed only in case (`ADBE Ellipse` → `ADBE ELLIPSE`, `ADBE Grow Bounds` →
+ /// `ADBE GROW BOUNDS`) still find the effect and its parameters.
+ #[test]
 diff --git a/crates/script/src/tests/aep_effect_map.rs b/crates/script/src/tests/aep_effect_map.rs
 index ca6fc0923..30e0666b9 100644
 --- a/crates/script/src/tests/aep_effect_map.rs
