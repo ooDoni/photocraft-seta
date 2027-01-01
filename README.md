@@ -4,8 +4,8 @@ O [EffectCraft](https://github.com/storytold/effectcraft) com ferramentas para c
 
 - Painel **VFX Roblox**: desenhar, testar em 3D, animar o boneco, conferir e exportar, com a folha do flipbook ao vivo.
 - **10 formas animadas**: corte, impacto, kanji, anel, fumaca, chama, raio, pincelada, linhas e selo.
-- **8 formas de manga**, brancas e de borda seca: estouro, onda de espinhos, fissura, risco, linhas de foco, mordida,
-  tira rasgada e escorrido. A cor vem da particula, entao a mesma folha serve para tudo.
+- **9 formas de manga**, brancas e de borda seca: estouro, onda de espinhos, fissura, risco, linhas de foco, mordida,
+  tira rasgada, escorrido e lamina. A cor vem da particula, entao a mesma folha serve para tudo.
 - **Emissor de Particulas (Roblox)**: os controles do ParticleEmitter, simulados em 3D e em studs,
   incluindo a beta Detail, Warp e AlphaErosion.
 - **Rigs R6 e R15** no palco, com as medidas do Roblox. **Importar Animacao** le `.rbxm`, `.rbxmx` e `.rbxl`
@@ -40,13 +40,20 @@ O [EffectCraft](https://github.com/storytold/effectcraft) com ferramentas para c
 - **51 aulas do zero**, dentro do app: 21 desenhos, 14 efeitos inteiros e 16 projetos, comecando da tela vazia e so com as
   ferramentas do After. Uma janelinha acende onde clicar, mostra o que deve aparecer, marca cada numero quando ele esta
   certo e, se quiser, faz o passo no seu lugar. Painel VFX Roblox > Aulas.
+- **Minhas aulas**: abra um arquivo `.aula` e ele vira um passo a passo no painel, separado das aulas do app. Fica so no seu
+  computador e sobrevive as atualizacoes. Uma aula so desenha e monta a cena: nao salva, nao exporta e nao roda script.
+- **Lamina**: o corte de um M1 puxado pela espada, com a cabeca correndo, a cauda atrasada e o rasgo no fim. Sai em duas
+  folhas, o corte claro e a tinta escura de tras.
+- **Particula e Beam com as contas do Studio**, medidas com fotos: a raiz do Brightness, o lado da imagem em VelocityParallel e
+  VelocityPerpendicular, o sentido do Rotation e o LightEmission negativo. Projeto antigo abre com a mesma imagem de antes.
 - **Contorno de Energia** (fio aceso em volta de texto, forma ou mascara, com ruido e tremor) e **Brilho Profundo**
   (luz com a queda de uma luz de verdade, com raio, exposicao, limiar, gama, proporcao, aberracao, tinta e tirar o fundo
   preto), feitos do zero: o que o pessoal costuma buscar em plug-ins pagos.
 - **Kit de katana**: tres projetos inteiros, Swing, Parry e Critico com o kanji.
 - **Efeitos iguais aos do After Effects 2026**: medidos no After 26.0 de verdade, em mais de 4 mil imagens, um valor
   mudado por vez. Na rodada de 2936, 2136 saem iguais (menos de 1 em 255 de diferenca) e 2583 ficam abaixo de 3; na
-  sexta rodada, feita so com os casos dificeis e os sorteios da Adobe, 162 de 1174. Scripts e expressoes aceitam tambem
+  sexta rodada, feita so com os casos dificeis e os sorteios da Adobe, 162 de 1174. O Noise Alpha e a ordem do Block Dissolve
+  ja usam os numeros sorteados do After. Scripts e expressoes aceitam tambem
   os nomes de controle do After que diferem dos nossos (Noise Type, Contextual Control...). Nomes,
   padroes, limites e a ordem dos menus sao os do 26.0. Fractal Noise, Turbulent Displace, Cell Pattern, as particulas
   do CC Particle World, CC Pixel Polly, CC Ball Action, CC Star Burst e CC Scatterize usam os mesmos numeros sorteados
