@@ -9544,7 +9544,7 @@ index ad4834bb4..049149354 100644
                  p("verticalDistortion", "Vertical Distortion", num(0.0), slider(-100.0, 100.0, -100.0, 100.0, 0)),
              ],
 diff --git a/crates/effects/src/distort3/tests.rs b/crates/effects/src/distort3/tests.rs
-index 6f52febb0..2d77160fa 100644
+index 6f52febb0..05d017592 100644
 --- a/crates/effects/src/distort3/tests.rs
 +++ b/crates/effects/src/distort3/tests.rs
 @@ -47,7 +47,7 @@ fn identity_at_neutral_settings() {
@@ -9588,7 +9588,7 @@ index 6f52febb0..2d77160fa 100644
  }
  
  #[test]
-@@ -192,18 +191,92 @@ fn every_warp_style_runs_and_bends() {
+@@ -192,18 +191,118 @@ fn every_warp_style_runs_and_bends() {
      for s in 0..WARP_STYLES.len() as u32 {
          for axis in 0..2 {
              let o = run("ec.distort.warp", &[("warpStyle", Value::Enum(s)), ("warpAxis", Value::Enum(axis)), ("bend", num(50.0))], im.clone(), &[]);
@@ -9608,15 +9608,26 @@ index 6f52febb0..2d77160fa 100644
 +}
 +
 +/// Warp (style, axis, Bend, Horizontal and Vertical Distortion) on a white `w` × `h` layer.
-+fn warped([style, axis]: [u32; 2], [bend, hd, vd]: [f64; 3], [w, h]: [u32; 2]) -> Buf {
-+    let set = [
++fn warped(kind: [u32; 2], amounts: [f64; 3], size: [u32; 2]) -> Buf {
++    warped_past(kind, amounts, size, 0)
++}
++
++/// As [`warped`], on a layer an earlier effect has painted white up to `m` pixels past it on every side.
++fn warped_past([style, axis]: [u32; 2], [bend, hd, vd]: [f64; 3], [w, h]: [u32; 2], m: u32) -> Buf {
++    let s = crate::find("ec.distort.warp").unwrap();
++    let mut params = Params { values: s.params.iter().map(|p| (p.id.to_string(), p.default.clone())).collect() };
++    for (k, v) in [
 +        ("warpStyle", Value::Enum(style)),
 +        ("warpAxis", Value::Enum(axis)),
 +        ("bend", num(bend)),
 +        ("horizontalDistortion", num(hd)),
 +        ("verticalDistortion", num(vd)),
-+    ];
-+    run("ec.distort.warp", &set, crate::util::gen_image(w, h, |_, _| [1.0; 4]), &[])
++    ] {
++        params.values.insert(k.to_string(), v);
++    }
++    let ctx = EffectCtx { params: &params, time: 0.0, layer_size: [w as f64, h as f64], seed: 1, adjustment: false, env: EffectEnv::default() };
++    let img = crate::util::gen_image(w + 2 * m, h + 2 * m, |_, _| [1.0; 4]);
++    crate::apply(s, &ctx, Buf { img, offset: [m as f64; 2], scale: 1.0 })
 +}
 +
 +/// The first and last covered pixel of every row, in layer pixels.
@@ -9686,10 +9697,25 @@ index 6f52febb0..2d77160fa 100644
 +    // (The middle of the last row, half a pixel above the full 8000.)
 +    near(covered(&o), [-1980.0, 0.0, 5980.0, 100.0]);
 +    assert!(o.img.height <= 104, "{} rows", o.img.height);
++}
++
++#[test]
++fn warp_keeps_what_was_painted_past_the_layer() {
++    // A shadow or a glow above Warp moves with the edge it hangs on.
++    near(covered(&warped_past([11, 0], [1.0, 0.0, 0.0], [200, 100], 20)), [-20.0, -20.0, 220.0, 120.0]);
++    let rise = 100.0 * 22.5f64.to_radians().tan();
++    let o = warped_past([3, 0], [50.0, 0.0, 0.0], [200, 100], 20);
++    let top = covered(&o)[1];
++    assert!((top + rise + 20.0).abs() <= 1.5, "the top is at {top}");
++    // Below a closed end there is still only the tip.
++    for axis in 0..2 {
++        let wide = rows(&warped_past([13, axis], [100.0, 0.0, -100.0], [200, 100], 20)).into_iter().filter(|(y, [a, b])| *y > 100.0 && b - a > 6.0).count();
++        assert_eq!(wide, 0, "axis {axis}");
++    }
  }
  
  #[test]
-@@ -217,11 +290,11 @@ fn power_pin_moves_corners() {
+@@ -217,11 +316,11 @@ fn power_pin_moves_corners() {
      assert!((px[0] - 0.5).abs() < 0.1, "{px:?}");
  }
  
@@ -9703,7 +9729,7 @@ index 6f52febb0..2d77160fa 100644
          let m = Mat3::square_to_quad(pins.map(|p| vec2(p[0], p[1])));
          let at = m.apply(vec2(uv[0], uv[1]));
          for perspective in [0.0, 40.0, 100.0] {
-@@ -235,29 +308,29 @@ fn negative_pin_side(side: &str, uv: [f64; 2]) {
+@@ -235,29 +334,29 @@ fn negative_pin_side(side: &str, uv: [f64; 2]) {
  }
  
  #[test]
@@ -9743,7 +9769,7 @@ index 6f52febb0..2d77160fa 100644
      assert_eq!((o.img.width, o.img.height), (64, 40));
      assert_eq!(o.img.get(2, 20)[3], 0.0);
      assert!(o.img.get(32, 20)[3] > 0.99);
-@@ -274,7 +347,7 @@ fn pin_across_pole(perspective: f64) -> Buf {
+@@ -274,7 +373,7 @@ fn pin_across_pole(perspective: f64) -> Buf {
          ("topRight", pt(64.0, 2.5)),
          ("bottomRight", pt(48.0, 6.5)),
          ("bottomLeft", pt(16.0, 6.5)),
@@ -9752,7 +9778,7 @@ index 6f52febb0..2d77160fa 100644
          ("perspective", num(perspective)),
      ] {
          params.values.insert(id.to_string(), value);
-@@ -366,29 +439,8 @@ fn power_pin_unstretch_expands_pinned_region() {
+@@ -366,29 +465,8 @@ fn power_pin_unstretch_expands_pinned_region() {
      assert!(maxd(&id.img, &im) < 1e-4);
  }
  
@@ -9783,7 +9809,7 @@ index 6f52febb0..2d77160fa 100644
  #[test]
  fn power_pin_is_finite_at_the_expansion_extremes() {
      let im = img(24, 16);
-@@ -396,11 +448,11 @@ fn power_pin_is_finite_at_the_expansion_extremes() {
+@@ -396,11 +474,11 @@ fn power_pin_is_finite_at_the_expansion_extremes() {
      let sides = ["expandTop", "expandLeft", "expandRight", "expandBottom"];
      let cases = [
          ([-200.0; 4], false),
@@ -9797,7 +9823,7 @@ index 6f52febb0..2d77160fa 100644
      ];
      for unstretch in [false, true] {
          for perspective in [100.0, 40.0] {
-@@ -414,10 +466,10 @@ fn power_pin_is_finite_at_the_expansion_extremes() {
+@@ -414,10 +492,10 @@ fn power_pin_is_finite_at_the_expansion_extremes() {
                  set.extend(sides.iter().zip(ex).map(|(s, v)| (*s, num(*v))));
                  let o = run("ec.distort.ccpowerpin", &set, im.clone(), &[]);
                  let at = format!("{ex:?} unstretch {unstretch} perspective {perspective}");
@@ -9811,7 +9837,7 @@ index 6f52febb0..2d77160fa 100644
                  }
                  assert!(u64::from(o.img.width) * u64::from(o.img.height) <= 16_777_216, "{at}");
                  for p in &o.img.data {
-@@ -439,13 +491,23 @@ fn split_opens_a_gap() {
+@@ -439,13 +517,23 @@ fn split_opens_a_gap() {
  #[test]
  fn slant_shears_from_floor() {
      let im = img(20, 20);
@@ -9836,7 +9862,7 @@ index 6f52febb0..2d77160fa 100644
  #[test]
  fn reshape_moves_source_to_destination() {
      // A bright square at the source mask; reshape to a shifted destination mask.
-@@ -541,11 +603,11 @@ fn power_pin_partial_pole_keeps_visible_pixels_in_a_compact_ordinary_buffer() {
+@@ -541,11 +629,11 @@ fn power_pin_partial_pole_keeps_visible_pixels_in_a_compact_ordinary_buffer() {
          ([[16.0, 2.5], [48.0, 2.5], [64.0, 6.5], [0.0, 6.5]], "expandBottom"),
      ] {
          for scale in [1.0, 0.5] {
@@ -9850,7 +9876,7 @@ index 6f52febb0..2d77160fa 100644
              for y in 0..reference.img.height {
                  for x in 0..reference.img.width {
                      let point = (i64::from(x) - reference.offset[0] as i64, i64::from(y) - reference.offset[1] as i64);
-@@ -561,7 +623,7 @@ fn power_pin_partial_pole_keeps_visible_pixels_in_a_compact_ordinary_buffer() {
+@@ -561,7 +649,7 @@ fn power_pin_partial_pole_keeps_visible_pixels_in_a_compact_ordinary_buffer() {
              }
          }
      }
@@ -9859,7 +9885,7 @@ index 6f52febb0..2d77160fa 100644
      assert_eq!(out.img.height - out.offset[1] as u32, 40, "the existing bottom already covers the visible result");
      assert_eq!(pin_pixel(&out, 32, -5), [0.0; 4]);
      assert!(pin_pixel(&out, 32, -1)[3] > 0.99, "front-facing expansion remains visible");
-@@ -572,8 +634,8 @@ fn power_pin_partial_pole_keeps_visible_pixels_in_a_compact_ordinary_buffer() {
+@@ -572,8 +660,8 @@ fn power_pin_partial_pole_keeps_visible_pixels_in_a_compact_ordinary_buffer() {
  #[test]
  fn power_pin_partial_bounds_stay_compact_on_approach_to_the_pole() {
      let q = [[0.0, 2.5], [64.0, 2.5], [48.0, 6.5], [16.0, 6.5]];
@@ -9870,7 +9896,7 @@ index 6f52febb0..2d77160fa 100644
          assert!(power_pin_pad(q, uv, 0.4, [64, 40]) < 64, "expansion {expansion}");
          let out = partial_pin(q, 1.0, false, 0, &[("expandTop", expansion)], 40.0);
          assert!(u64::from(out.img.width) * u64::from(out.img.height) < 20_000);
-@@ -584,7 +646,7 @@ fn power_pin_partial_bounds_stay_compact_on_approach_to_the_pole() {
+@@ -584,7 +672,7 @@ fn power_pin_partial_bounds_stay_compact_on_approach_to_the_pole() {
  #[test]
  fn power_pin_unextended_domains_keep_the_legacy_partial_mapping() {
      let q = [[0.0, 2.5], [64.0, 2.5], [48.0, 6.5], [16.0, 6.5]];
@@ -9879,7 +9905,7 @@ index 6f52febb0..2d77160fa 100644
      for &expansions in cases {
          let out = partial_pin(q, 1.0, false, 0, expansions, 60.0);
          assert!(pin_pixel(&out, 32, 18)[3] > 0.99, "the legacy blended source lies inside the layer: {expansions:?}");
-@@ -592,16 +654,9 @@ fn power_pin_unextended_domains_keep_the_legacy_partial_mapping() {
+@@ -592,16 +680,9 @@ fn power_pin_unextended_domains_keep_the_legacy_partial_mapping() {
  }
  
  #[test]
@@ -9902,10 +9928,10 @@ index 6f52febb0..2d77160fa 100644
  }
 diff --git a/crates/effects/src/distort3/warp.rs b/crates/effects/src/distort3/warp.rs
 new file mode 100644
-index 000000000..7a86720a4
+index 000000000..e7682504e
 --- /dev/null
 +++ b/crates/effects/src/distort3/warp.rs
-@@ -0,0 +1,251 @@
+@@ -0,0 +1,260 @@
 +//! Warp: After Effects 26.0's fifteen styles as a grid, which the CPU and the GPU draw the same way.
 +
 +use crate::distort2::{Pt, bez, grid_warp};
@@ -9914,10 +9940,16 @@ index 000000000..7a86720a4
 +/// A bicubic Bézier patch: `patch[row][column]`, rows across the warp axis and columns along it.
 +type Patch = [[[f64; 2]; 4]; 4];
 +
-+/// The point of a patch at `u` along the warp axis and `v` across it (0..=1).
++/// The point of a patch at `u` along the warp axis and `v` across it, 0..=1 on the layer. Past the
++/// layer the patch goes on in a straight line, the way it leaves the edge.
 +fn patch_point(p: &Patch, u: f64, v: f64) -> [f64; 2] {
-+    let [a, b, c, d] = [0, 1, 2, 3].map(|r| bez(p[r][0], p[r][1], p[r][2], p[r][3], u));
-+    bez(a, b, c, d, v)
++    let (a, b) = (u.clamp(0.0, 1.0), v.clamp(0.0, 1.0));
++    let along = |r: usize| bez(p[r][0], p[r][1], p[r][2], p[r][3], a);
++    let across = |c: usize| bez(p[0][c], p[1][c], p[2][c], p[3][c], b);
++    let q = bez(along(0), along(1), along(2), along(3), b);
++    let (i, j) = (if u > 1.0 { 2 } else { 0 }, if v > 1.0 { 2 } else { 0 });
++    let (s0, s1, t0, t1) = (across(i), across(i + 1), along(j), along(j + 1));
++    [0, 1].map(|c| q[c] + 3.0 * ((u - a) * (s1[c] - s0[c]) + (v - b) * (t1[c] - t0[c])))
 +}
 +
 +pub(super) const WARP_STYLES: [&str; 15] =
@@ -10034,11 +10066,11 @@ index 000000000..7a86720a4
 +/// The other styles in normalised coordinates (u along the warp axis, v across it, both −1…1);
 +/// `k` is Bend (−1…1). Returns the warped point.
 +fn warp_style(style: u32, k: f64, u: f64, v: f64) -> (f64, f64) {
-+    let bell = 1.0 - u * u;
++    let (bell, side) = ((1.0 - u * u).max(0.0), (1.0 - v * v).max(0.0));
 +    match style {
-+        11 => inner_pull(u, v, |i, j| (4.0 / 3.0 * k * i, 4.0 / 3.0 * k * j)),   // Fisheye
-+        12 => (u * (1.0 + 0.5 * k * (1.0 - v * v)), v * (1.0 + 0.5 * k * bell)), // Inflate
-+        13 => (u * (1.0 - 0.5 * k * (1.0 - v * v)), v * (1.0 + 0.5 * k * bell)), // Squeeze
++        11 => inner_pull(u, v, |i, j| (4.0 / 3.0 * k * i, 4.0 / 3.0 * k * j)), // Fisheye
++        12 => (u * (1.0 + 0.5 * k * side), v * (1.0 + 0.5 * k * bell)),        // Inflate
++        13 => (u * (1.0 - 0.5 * k * side), v * (1.0 + 0.5 * k * bell)),        // Squeeze
 +        // Twist: each inner point moves one layer width along the turn.
 +        _ => inner_pull(u, v, |i, j| if i * j > 0.0 { (-2.0 * k * i, 0.0) } else { (0.0, 2.0 * k * i) }),
 +    }
@@ -10060,7 +10092,7 @@ index 000000000..7a86720a4
 +    o
 +}
 +
-+/// Divisions of Warp's grid on each side: 64 over the layer, and one of a pixel past each edge.
++/// Divisions of Warp's grid on each side: 64 over the layer, and one past each edge.
 +const N: usize = 66;
 +
 +/// Warp's picture as a grid ([`grid_warp`]).
@@ -10096,18 +10128,19 @@ index 000000000..7a86720a4
 +    };
 +    let [tl, tr, bl, br] = [corner(-1.0, -1.0), corner(1.0, -1.0), corner(-1.0, 1.0), corner(1.0, 1.0)];
 +    let moved = |s: f64, t: f64, c: usize| (1.0 - t) * ((1.0 - s) * tl[c] + s * tr[c]) + t * ((1.0 - s) * bl[c] + s * br[c]);
-+    // Past the edge the picture is transparent, so that the edge is drawn as softly as it is sampled.
-+    let node = |i: usize, len: f64| {
-+        let out = 1.0 / (len * scale).max(1.0);
++    // The grid also holds what an earlier effect has painted past the layer, such as a shadow. One pixel
++    // further out the picture is transparent, so that its edge is drawn as softly as it is sampled.
++    let node = |i: usize, c: usize, len: f64| {
++        let len = (len * scale).max(1.0);
 +        match i {
-+            0 => -out,
-+            N => 1.0 + out,
++            0 => -(1.0 + offset[c].max(0.0)) / len,
++            N => 1.0 + (1.0 + (f64::from(size[c]) - offset[c] - len).max(0.0)) / len,
 +            _ => (i - 1) as f64 / (N - 2) as f64,
 +        }
 +    };
 +    let to_px = |x: f64, y: f64| (x * scale + offset[0], y * scale + offset[1]);
 +    let (mut dest, mut srcp) = (Vec::with_capacity((N + 1) * (N + 1)), Vec::with_capacity((N + 1) * (N + 1)));
-+    for (s, t) in (0..=N).flat_map(|j| (0..=N).map(move |i| (i, j))).map(|(i, j)| (node(i, w), node(j, h))) {
++    for (s, t) in (0..=N).flat_map(|j| (0..=N).map(move |i| (i, j))).map(|(i, j)| (node(i, 0, w), node(j, 1, h))) {
 +        let (u, v) = if vertical { (t, s) } else { (s, t) };
 +        let [a, c] = match &patch {
 +            Some(p) => patch_point(p, u, v),
@@ -10118,7 +10151,9 @@ index 000000000..7a86720a4
 +            }
 +        };
 +        let (x, y) = if vertical { (c, a) } else { (a, c) };
-+        dest.push(to_px(x + moved(s, t, 0) * w * 0.5, y + moved(s, t, 1) * h * 0.5));
++        // Past a side the distortions stay as they are on it: an end that has closed stays closed.
++        let (dx, dy) = (moved(s, t.clamp(0.0, 1.0), 0), moved(s.clamp(0.0, 1.0), t, 1));
++        dest.push(to_px(x + dx * w * 0.5, y + dy * h * 0.5));
 +        srcp.push(to_px(s * w, t * h));
 +    }
 +    let sides = if ctx.adjustment { [0; 4] } else { growth(&dest, &srcp, size) };
@@ -65240,10 +65275,30 @@ index 9ffd2746c..0a8589138 100644
      effect_case(
          "ec.perspective.ccspotlight",
 diff --git a/crates/gpu/src/tests/fx_warp.rs b/crates/gpu/src/tests/fx_warp.rs
-index 3e055a3cc..275dcb1bc 100644
+index 3e055a3cc..114c6a4d2 100644
 --- a/crates/gpu/src/tests/fx_warp.rs
 +++ b/crates/gpu/src/tests/fx_warp.rs
-@@ -65,6 +65,7 @@ fn page_turn_shading_is_continuous_at_the_fold() {
+@@ -39,6 +39,19 @@ fn warp_styles() {
+     effect_case("ec.distort.warp", &[("warpStyle", e(3)), ("bend", n(0.0)), ("horizontalDistortion", n(-40.0)), ("verticalDistortion", n(25.0))]);
+ }
+ 
++#[test]
++fn warp_below_a_shadow() {
++    // The shadow lies past the layer, and bends with it.
++    for depth in [BitDepth::Bpc8, BitDepth::Bpc32] {
++        let mut s = Scene::new(depth);
++        let mut l = s.footage(70, 44);
++        s.effect(&mut l, "ec.perspective.dropshadow", &[("distance", n(12.0)), ("softness", n(6.0))]);
++        s.effect(&mut l, "ec.distort.warp", &[("bend", n(40.0)), ("verticalDistortion", n(-30.0))]);
++        s.push(l);
++        check(&format!("shadow and warp {depth:?}"), compare_at(&s, opts(), Tick::ZERO), 0.0);
++    }
++}
++
+ #[test]
+ fn bezier_warp() {
+     effect_case("ec.distort.bezierwarp", &[]);
+@@ -65,6 +78,7 @@ fn page_turn_shading_is_continuous_at_the_fold() {
                  for (key, value) in [
                      ("foldPosition", pt(32.5 - d * normal[0], 32.5 - d * normal[1])),
                      ("foldDirection", n(direction)),
@@ -65251,7 +65306,7 @@ index 3e055a3cc..275dcb1bc 100644
                      ("foldRadius", n(8.0)),
                      ("render", e(render)),
                      ("lightDirection", n(120.0)),
-@@ -90,7 +91,8 @@ fn page_turn_shading_is_continuous_at_the_fold() {
+@@ -90,7 +104,8 @@ fn page_turn_shading_is_continuous_at_the_fold() {
              };
              let flat = sample(-0.001);
              let curled = sample(0.001);
@@ -65261,7 +65316,7 @@ index 3e055a3cc..275dcb1bc 100644
              for i in 0..4 {
                  assert!((flat[i] - curled[i]).abs() < 0.0001, "direction {direction}, render {render}: {flat:?} -> {curled:?}");
              }
-@@ -99,11 +101,7 @@ fn page_turn_shading_is_continuous_at_the_fold() {
+@@ -99,11 +114,7 @@ fn page_turn_shading_is_continuous_at_the_fold() {
  }
  
  #[test]
@@ -65274,7 +65329,7 @@ index 3e055a3cc..275dcb1bc 100644
      effect_case("ec.distort.ccpageturn", &[]);
      effect_case("ec.distort.ccpageturn", &[("foldRadius", n(4.0)), ("foldDirection", n(30.0)), ("foldPosition", pt(40.0, 20.0))]);
      effect_case(
-@@ -243,73 +241,3 @@ fn smear_and_reshape() {
+@@ -243,73 +254,3 @@ fn smear_and_reshape() {
          composite_with_masks("ec.distort.reshape", vals);
      }
  }
